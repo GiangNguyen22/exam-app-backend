@@ -18,6 +18,7 @@ import com.android.app.exam_app_backend.repository.StudentGroupRepository;
 import com.android.app.exam_app_backend.repository.SubjectRepository;
 import com.android.app.exam_app_backend.repository.UserRepository;
 import com.android.app.exam_app_backend.service.AuditLogService;
+import com.android.app.exam_app_backend.service.ExamService;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -67,6 +68,9 @@ class ExamReleaseSecurityTest {
 
     @Autowired
     private ExamResultRepository examResultRepository;
+
+    @Autowired
+    private ExamService examService;
 
     @Autowired
     private AuditLogRepository auditLogRepository;
@@ -341,6 +345,85 @@ class ExamReleaseSecurityTest {
         List<ExamResult> results = examResultRepository.findByStudentIdAndExamIdOrderByAttemptNumberAsc(student1.getId(), examId);
         assertEquals(1, results.size());
         assertEquals(ExamResultStatus.SUBMITTED, results.get(0).getStatus());
+    }
+
+    @Test
+    @DisplayName("Auto-submit prioritizes active ExamRelease endTime over legacy exam.endTime")
+    void autoSubmitPrioritizesReleaseWindowOverLegacyExamEndTime() throws Exception {
+        String teacherToken = loginAndExtractToken("teacher1", "teacher123");
+        String approverToken = loginAndExtractToken("approver1", "approver123");
+        String studentToken = loginAndExtractToken("student1", "student123");
+
+        Long examId = createApprovedExam(teacherToken, approverToken, "Legacy EndTime Exam");
+
+        // Simulate legacy exam.endTime already in the past, while ExamRelease window is active in the future
+        jdbcTemplate.update("UPDATE exams SET end_time = ? WHERE id = ?",
+                LocalDateTime.now().minusHours(2), examId);
+
+        MvcResult releaseResult = mockMvc.perform(post("/api/releases/exams/" + examId)
+                        .header("Authorization", "Bearer " + teacherToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(buildReleasePayload(student1GroupId,
+                                LocalDateTime.now().minusMinutes(5), LocalDateTime.now().plusHours(1))))
+                .andExpect(status().isOk())
+                .andReturn();
+        Long releaseId = extractId(releaseResult.getResponse().getContentAsString());
+
+        // Student starts attempt (DOING)
+        mockMvc.perform(get("/api/exams/" + examId + "/questions")
+                        .header("Authorization", "Bearer " + studentToken))
+                .andExpect(status().isOk());
+
+        // Background auto-submit runs -> attempt MUST remain DOING because ExamRelease is still open
+        examService.autoSubmitExpiredExams();
+
+        List<ExamResult> activeAttempts = examResultRepository.findByStudentIdAndExamIdOrderByAttemptNumberAsc(student1.getId(), examId);
+        assertEquals(1, activeAttempts.size());
+        assertEquals(ExamResultStatus.DOING, activeAttempts.get(0).getStatus());
+
+        // Once ExamRelease window itself expires, autoSubmitExpiredExams MUST finalize DOING -> SUBMITTED
+        ExamRelease release = examReleaseRepository.findById(releaseId).orElseThrow();
+        release.setEndTime(LocalDateTime.now().minusMinutes(1));
+        examReleaseRepository.save(release);
+
+        examService.autoSubmitExpiredExams();
+
+        List<ExamResult> submittedAttempts = examResultRepository.findByStudentIdAndExamIdOrderByAttemptNumberAsc(student1.getId(), examId);
+        assertEquals(1, submittedAttempts.size());
+        assertEquals(ExamResultStatus.SUBMITTED, submittedAttempts.get(0).getStatus());
+    }
+
+    @Test
+    @DisplayName("Revoking APPROVED exam before any release marks version REVOKED, logs audit and returns empty list")
+    void revokeApprovedExamWithoutReleasesMarksVersionRevoked() throws Exception {
+        String teacherToken = loginAndExtractToken("teacher1", "teacher123");
+        String approverToken = loginAndExtractToken("approver1", "approver123");
+
+        Long examId = createApprovedExam(teacherToken, approverToken, "Approved But Unreleased Exam");
+
+        mockMvc.perform(post("/api/releases/exams/" + examId + "/revoke")
+                        .header("Authorization", "Bearer " + teacherToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"reason\":\"Thu hồi đề duyệt nhầm trước khi phát hành\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data", hasSize(0)));
+
+        mockMvc.perform(get("/api/exams/" + examId + "/versions")
+                        .header("Authorization", "Bearer " + teacherToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data[0].status", is("REVOKED")));
+
+        List<AuditLog> revokeLogs = auditLogRepository.searchLogs(AuditLogService.ACTION_REVOKE_EXAM, "exam", examId);
+        assertFalse(revokeLogs.isEmpty());
+        assertEquals(AuditResult.allow, revokeLogs.get(0).getResult());
+
+        // Cannot release after version is REVOKED
+        mockMvc.perform(post("/api/releases/exams/" + examId)
+                        .header("Authorization", "Bearer " + teacherToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(buildReleasePayload(student1GroupId,
+                                LocalDateTime.now().minusMinutes(5), LocalDateTime.now().plusMinutes(55))))
+                .andExpect(status().isConflict());
     }
 
     private Long createDraftExamWithQuestion(String teacherToken, String title) throws Exception {

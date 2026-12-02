@@ -423,20 +423,19 @@ public class ExamService {
 
     private boolean isAttemptWindowExpired(ExamResult result, LocalDateTime now) {
         Exam exam = result.getExam();
-        if (exam.getEndTime() != null && !now.isBefore(exam.getEndTime())) {
-            return true;
-        }
         List<Long> groupIds = getUserGroupIds(result.getStudent());
-        if (groupIds.isEmpty()) {
-            return false;
+        if (!groupIds.isEmpty()) {
+            List<ExamRelease> releases = examReleaseRepository.findByExamIdAndStudentGroupIdsWithDetails(exam.getId(), groupIds);
+            if (!releases.isEmpty()) {
+                boolean hasOpenRelease = releases.stream()
+                        .anyMatch(r -> r.getStatus().isActive() && !now.isAfter(r.getEndTime()));
+                if (hasOpenRelease) {
+                    return false;
+                }
+                return releases.stream().anyMatch(r -> r.getStatus() != ReleaseStatus.REVOKED);
+            }
         }
-        List<ExamRelease> releases = examReleaseRepository.findByExamIdAndStudentGroupIdsWithDetails(exam.getId(), groupIds);
-        if (releases.isEmpty()) {
-            return false;
-        }
-        boolean hasOpenRelease = releases.stream()
-                .anyMatch(r -> r.getStatus().isActive() && !now.isAfter(r.getEndTime()));
-        return !hasOpenRelease;
+        return exam.getEndTime() != null && !now.isBefore(exam.getEndTime());
     }
 
     private ExamResult finalizeAttempt(ExamResult result, String reason) {
