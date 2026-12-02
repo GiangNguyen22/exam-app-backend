@@ -41,7 +41,7 @@ Mỗi bản ghi thay đổi cần bao gồm các thông tin:
 | `TASK-T4` | Kiểm tra tính toàn vẹn đề thi bằng Canonical JSON & HMAC-SHA256 | Backend | 2026-11-25 | **Hoàn thành** |
 | `TASK-T7` | Hệ thống Audit Log mở rộng & bất biến (INSERT ONLY + Masking) | Backend | 2026-11-25 | **Hoàn thành** |
 | `REFACTOR-RBAC` | Chuẩn hóa Rules Constants & Custom Annotations (@RequirePermission) thay thế toàn diện @PreAuthorize | Backend | 2026-11-26 | **Hoàn thành** |
-| `TASK-T5` | Quản lý phát hành theo lớp & Thu hồi đề thi khẩn cấp | Backend & Android | - | Chờ triển khai |
+| `TASK-T5` | Quản lý phát hành theo lớp & Thu hồi đề thi khẩn cấp | Backend | 2026-12-02 | **Hoàn thành (Backend)** |
 | `TASK-T9` | Chống gian lận Client: ScreenCaptureCallback, xóa Clipboard | Android | - | Chờ triển khai |
 | `TASK-T10`| Giám sát Live Proctoring qua WebSocket & Cảnh báo tức thì | Backend & Android | - | Chờ triển khai |
 
@@ -263,3 +263,59 @@ Mỗi bản ghi thay đổi cần bao gồm các thông tin:
   4. **Kiểm thử**:
      - Quét sạch toàn bộ `src/main/java`, không còn bất kỳ `@PreAuthorize` nào.
      - Chạy toàn bộ test suite backend: **49/49 tests PASS 100%** (bao gồm `RbacIntegrationTests`, `ExamMakerCheckerSecurityTest`, `ExamIntegritySecurityTest`, `ExamVersioningSecurityTest`,...).
+
+---
+
+### [TASK-T5] Phase 4: Quản lý Phát hành, Phân phối theo Lớp & Thu hồi Đề thi Khẩn cấp
+* **Ngày thực hiện**: 2026-12-02
+* **Người thực hiện**: Team
+* **Phạm vi tác động**: Backend
+
+#### 1. Mô tả chi tiết chức năng:
+- **Quản lý Phát hành (`ExamRelease`, `ExamReleaseService`)**:
+  - Tạo thực thể `ExamRelease` và trạng thái `ReleaseStatus` (`SCHEDULED`, `RELEASED`, `CLOSED`, `REVOKED`) liên kết giữa `ExamVersion` và `StudentGroup` theo khung giờ (`startTime`, `endTime`).
+  - Khi phát hành (`@RequirePermission(PermissionConstants.EXAM_RELEASE)`):
+    - Kiểm tra quyền sở hữu đề thi (Owner hoặc Admin).
+    - Kiểm tra điều kiện tiên quyết: phiên bản hiện tại phải ở trạng thái `APPROVED` (hoặc đang `SCHEDULED`/`RELEASED`), không phải `DRAFT`/`REJECTED`/`REVOKED`, và đề có câu hỏi.
+    - Bắt buộc đối chiếu chữ ký toàn vẹn `HMAC-SHA256` qua `ExamIntegrityService.verifyExamVersion(...)` trước khi cho phép phát hành.
+    - Tự động gán trạng thái `SCHEDULED` nếu `startTime > now`, hoặc `RELEASED` nếu đã tới giờ thi; ngăn phát hành trùng lặp đợt đang mở cho cùng phiên bản & lớp.
+    - Tự động đồng bộ chuyển `SCHEDULED -> RELEASED` và đóng đợt hết hạn (`CLOSED`) qua `@Scheduled`.
+- **Thu hồi Khẩn cấp (`REVOKED`)**:
+  - Hỗ trợ thu hồi theo từng đợt phát hành (`POST /api/releases/{releaseId}/revoke`) hoặc thu hồi khẩn cấp toàn bộ đề thi (`POST /api/releases/exams/{examId}/revoke`, `POST /api/exams/{examId}/revoke`).
+  - Yêu cầu quyền `exam:revoke` và lý do thu hồi bắt buộc (tối thiểu 5 ký tự).
+  - Lập tức chuyển các phiên làm bài đang thực hiện (`DOING`) trong `ExamResult` của nhóm/đề bị thu hồi sang trạng thái `CANCELLED` và chặn toàn bộ truy cập tiếp theo.
+- **Chuyển hoàn toàn luồng Học sinh sang `ExamRelease` trong `ExamService`**:
+  - Danh sách đề thi (`getExams`, `getScheduledExams`, `getMyValidAndUpcomingExams`), chi tiết đề (`getExamForStudent`), lấy gói câu hỏi (`getExamQuestions`) và nộp bài (`submitExam`) của học sinh chỉ cho phép truy cập dựa trên `ExamRelease` hợp lệ (đúng lớp/nhóm thí sinh, chưa bị thu hồi, và nằm trong khung giờ `startTime <= now <= endTime`).
+  - Khi học sinh gọi `getExamQuestions`, hệ thống đồng thời xác minh chữ ký toàn vẹn HMAC và khởi tạo/kiểm tra phiên làm bài `DOING` trong `ExamResult`.
+
+#### 2. Danh sách file thay đổi:
+- **Tạo mới**:
+  - `src/main/java/com/android/app/exam_app_backend/entity/enums/ReleaseStatus.java`
+  - `src/main/java/com/android/app/exam_app_backend/entity/ExamRelease.java`
+  - `src/main/java/com/android/app/exam_app_backend/repository/ExamReleaseRepository.java`
+  - `src/main/java/com/android/app/exam_app_backend/payload/ExamReleaseRequest.java`
+  - `src/main/java/com/android/app/exam_app_backend/payload/ExamRevokeRequest.java`
+  - `src/main/java/com/android/app/exam_app_backend/payload/ExamReleaseResponse.java`
+  - `src/main/java/com/android/app/exam_app_backend/service/ExamReleaseService.java`
+  - `src/main/java/com/android/app/exam_app_backend/controller/ExamReleaseController.java`
+  - `src/test/java/com/android/app/exam_app_backend/ExamReleaseSecurityTest.java`
+- **Chỉnh sửa**:
+  - `src/main/java/com/android/app/exam_app_backend/common/constants/AppConstants.java`
+  - `src/main/java/com/android/app/exam_app_backend/payload/ExamResponse.java`
+  - `src/main/java/com/android/app/exam_app_backend/repository/ExamResultRepository.java`
+  - `src/main/java/com/android/app/exam_app_backend/service/ExamService.java`
+  - `src/main/java/com/android/app/exam_app_backend/controller/ExamController.java`
+  - `src/main/resources/application.yaml`
+  - `database_schema.sql`, `dbChangeLog.sql`, `DB_CHANGELOG.md`, `FEATURE_CHANGELOG.md`
+  - `src/test/java/com/android/app/exam_app_backend/BusinessPermissionIntegrationTests.java`
+  - `src/test/java/com/android/app/exam_app_backend/ExamServiceStudentExamVisibilityTest.java`
+
+#### 3. Thay đổi API Contract:
+- **POST `/api/releases/exams/{examId}`** & **POST `/api/exams/{examId}/release`**: Phát hành phiên bản đề thi đã duyệt theo nhóm & khung giờ (`ExamReleaseRequest`).
+- **GET `/api/releases/exams/{examId}`** & **GET `/api/exams/{examId}/releases`**: Xem danh sách đợt phát hành của đề thi.
+- **POST `/api/releases/{releaseId}/revoke`**: Thu hồi một đợt phát hành cụ thể (`ExamRevokeRequest` với `reason`).
+- **POST `/api/releases/exams/{examId}/revoke`** & **POST `/api/exams/{examId}/revoke`**: Thu hồi khẩn cấp toàn bộ đợt phát hành đang hoạt động của đề thi.
+
+#### 4. Kiểm thử & Đảm bảo chất lượng:
+- `ExamReleaseSecurityTest.java`: Kiểm tra chặn phát hành đề chưa duyệt, chặn phát hành đề bị giả mạo DB (HMAC mismatch), chặn học sinh ngoài lớp hoặc ngoài khung giờ, xác nhận học sinh trong lớp & đúng khung giờ lấy câu hỏi và nộp bài bình thường, và xác nhận thu hồi khẩn cấp giữa giờ lập tức hủy phiên `DOING -> CANCELLED`, chặn tải tiếp câu hỏi & nộp bài, kèm đầy đủ Audit Log.
+- Cập nhật `BusinessPermissionIntegrationTests.java` và `ExamServiceStudentExamVisibilityTest.java` theo luồng duyệt + phát hành chính thức.

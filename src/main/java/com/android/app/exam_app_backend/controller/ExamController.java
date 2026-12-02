@@ -1,5 +1,6 @@
 package com.android.app.exam_app_backend.controller;
 
+import com.android.app.exam_app_backend.common.constants.AppConstants;
 import com.android.app.exam_app_backend.common.dto.ApiResponse;
 import com.android.app.exam_app_backend.payload.ExamApprovalRequest;
 import com.android.app.exam_app_backend.payload.ExamApprovalResponse;
@@ -8,12 +9,16 @@ import com.android.app.exam_app_backend.payload.ExamGenerateRequest;
 import com.android.app.exam_app_backend.payload.ExamIntegrityVerifyResponse;
 import com.android.app.exam_app_backend.payload.ExamQuestionCreateRequest;
 import com.android.app.exam_app_backend.payload.ExamQuestionResponse;
+import com.android.app.exam_app_backend.payload.ExamReleaseRequest;
+import com.android.app.exam_app_backend.payload.ExamReleaseResponse;
 import com.android.app.exam_app_backend.payload.ExamResponse;
+import com.android.app.exam_app_backend.payload.ExamRevokeRequest;
 import com.android.app.exam_app_backend.payload.ExamSubmitRequest;
 import com.android.app.exam_app_backend.payload.ExamUpdateRequest;
 import com.android.app.exam_app_backend.payload.ExamVersionResponse;
 import com.android.app.exam_app_backend.service.ExamApprovalService;
 import com.android.app.exam_app_backend.service.ExamIntegrityService;
+import com.android.app.exam_app_backend.service.ExamReleaseService;
 import com.android.app.exam_app_backend.service.ExamService;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.http.HttpStatus;
@@ -31,13 +36,16 @@ public class ExamController {
     private final ExamService examService;
     private final ExamApprovalService examApprovalService;
     private final ExamIntegrityService examIntegrityService;
+    private final ExamReleaseService examReleaseService;
 
     public ExamController(ExamService examService,
                           ExamApprovalService examApprovalService,
-                          ExamIntegrityService examIntegrityService) {
+                          ExamIntegrityService examIntegrityService,
+                          ExamReleaseService examReleaseService) {
         this.examService = examService;
         this.examApprovalService = examApprovalService;
         this.examIntegrityService = examIntegrityService;
+        this.examReleaseService = examReleaseService;
     }
 
     @GetMapping
@@ -277,6 +285,45 @@ public class ExamController {
                 .code(HttpStatus.OK.value())
                 .message("Exam versions retrieved")
                 .data(examService.getExamVersions(examId, authentication))
+                .build());
+    }
+
+    @PostMapping("/{examId}/release")
+    public ResponseEntity<ApiResponse<List<ExamReleaseResponse>>> releaseExam(
+            @PathVariable Long examId,
+            @RequestBody(required = false) ExamReleaseRequest request,
+            Authentication authentication) {
+        return ResponseEntity.ok(ApiResponse.<List<ExamReleaseResponse>>builder()
+                .success(true)
+                .code(HttpStatus.OK.value())
+                .message(AppConstants.MSG_EXAM_RELEASED)
+                .data(examReleaseService.releaseExam(examId, request, authentication))
+                .build());
+    }
+
+    @GetMapping("/{examId}/releases")
+    public ResponseEntity<ApiResponse<List<ExamReleaseResponse>>> getExamReleases(
+            @PathVariable Long examId,
+            Authentication authentication) {
+        return ResponseEntity.ok(ApiResponse.<List<ExamReleaseResponse>>builder()
+                .success(true)
+                .code(HttpStatus.OK.value())
+                .message(AppConstants.MSG_EXAM_RELEASES_RETRIEVED)
+                .data(examReleaseService.getReleasesByExam(examId, authentication))
+                .build());
+    }
+
+    @PostMapping("/{examId}/revoke")
+    public ResponseEntity<ApiResponse<List<ExamReleaseResponse>>> revokeExam(
+            @PathVariable Long examId,
+            @RequestBody(required = false) ExamRevokeRequest request,
+            Authentication authentication) {
+        String reason = request != null ? request.resolveReason() : null;
+        return ResponseEntity.ok(ApiResponse.<List<ExamReleaseResponse>>builder()
+                .success(true)
+                .code(HttpStatus.OK.value())
+                .message(AppConstants.MSG_EXAM_REVOKED)
+                .data(examReleaseService.revokeExamReleases(examId, reason, authentication))
                 .build());
     }
 }

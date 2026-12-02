@@ -23,6 +23,8 @@ public class ExamResponse {
     private Boolean showAnswersAfterSubmit;
     private String status;
     private Integer versionNo;
+    private Long releaseId;
+    private String releaseStatus;
     private List<Long> groupIds;
     private Integer totalQuestions;
 }

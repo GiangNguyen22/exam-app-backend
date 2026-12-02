@@ -180,6 +180,32 @@ CREATE TABLE exam_approvals (
     FOREIGN KEY (approver_id) REFERENCES users(id)
 ) ENGINE=InnoDB;
 
+-- Bảng Phát hành Đề thi theo Lớp & Khung giờ (TASK-T5)
+CREATE TABLE exam_releases (
+    id BIGINT AUTO_INCREMENT PRIMARY KEY,
+    exam_version_id BIGINT NOT NULL,
+    student_group_id BIGINT NOT NULL,
+    start_time DATETIME NOT NULL,
+    end_time DATETIME NOT NULL,
+    status VARCHAR(30) NOT NULL DEFAULT 'RELEASED',
+    released_by BIGINT NOT NULL,
+    released_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    revoked_by BIGINT,
+    revoked_at TIMESTAMP NULL,
+    revoke_reason TEXT,
+    entity_version BIGINT DEFAULT 0,
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    INDEX idx_exam_releases_version_id (exam_version_id),
+    INDEX idx_exam_releases_group_id (student_group_id),
+    INDEX idx_exam_releases_status (status),
+    INDEX idx_exam_releases_window (start_time, end_time),
+    FOREIGN KEY (exam_version_id) REFERENCES exam_versions(id) ON DELETE CASCADE,
+    FOREIGN KEY (student_group_id) REFERENCES student_groups(id) ON DELETE CASCADE,
+    FOREIGN KEY (released_by) REFERENCES users(id),
+    FOREIGN KEY (revoked_by) REFERENCES users(id)
+) ENGINE=InnoDB;
+
 -- Bảng liên kết Đề thi - Câu hỏi
 CREATE TABLE exam_questions (
     id BIGINT AUTO_INCREMENT PRIMARY KEY,

@@ -1,8 +1,10 @@
 package com.android.app.exam_app_backend.service;
 
+import com.android.app.exam_app_backend.common.constants.AppConstants;
 import com.android.app.exam_app_backend.entity.Answer;
 import com.android.app.exam_app_backend.entity.Exam;
 import com.android.app.exam_app_backend.entity.ExamQuestion;
+import com.android.app.exam_app_backend.entity.ExamRelease;
 import com.android.app.exam_app_backend.entity.ExamResult;
 import com.android.app.exam_app_backend.entity.ExamVersion;
 import com.android.app.exam_app_backend.entity.Question;
@@ -14,6 +16,7 @@ import com.android.app.exam_app_backend.entity.enums.AuditResult;
 import com.android.app.exam_app_backend.entity.enums.Difficulty;
 import com.android.app.exam_app_backend.entity.enums.ExamResultStatus;
 import com.android.app.exam_app_backend.entity.enums.ExamStatus;
+import com.android.app.exam_app_backend.entity.enums.ReleaseStatus;
 import com.android.app.exam_app_backend.exception.ResourceNotFoundException;
 import com.android.app.exam_app_backend.payload.ExamCreateRequest;
 import com.android.app.exam_app_backend.payload.ExamGenerateRequest;
@@ -25,6 +28,7 @@ import com.android.app.exam_app_backend.payload.ExamUpdateRequest;
 import com.android.app.exam_app_backend.payload.ExamVersionResponse;
 import com.android.app.exam_app_backend.repository.AnswerRepository;
 import com.android.app.exam_app_backend.repository.ExamQuestionRepository;
+import com.android.app.exam_app_backend.repository.ExamReleaseRepository;
 import com.android.app.exam_app_backend.repository.ExamRepository;
 import com.android.app.exam_app_backend.repository.ExamResultRepository;
 import com.android.app.exam_app_backend.repository.ExamVersionRepository;
@@ -40,6 +44,7 @@ import com.android.app.exam_app_backend.security.PermissionConstants;
 import com.android.app.exam_app_backend.security.annotation.RequireAnyPermission;
 import com.android.app.exam_app_backend.security.annotation.RequirePermission;
 import org.springframework.http.HttpStatus;
+import org.springframework.security.access.AccessDeniedException;
 import org.springframework.security.core.Authentication;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
@@ -52,10 +57,12 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Comparator;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 import java.util.stream.Collectors;
@@ -76,6 +83,7 @@ public class ExamService {
     private final StudentGroupMemberRepository studentGroupMemberRepository;
     private final StudentGroupRepository studentGroupRepository;
     private final ExamVersionRepository examVersionRepository;
+    private final ExamReleaseRepository examReleaseRepository;
     private final ExamIntegrityService examIntegrityService;
     private final ExamApprovalService examApprovalService;
 
@@ -92,6 +100,7 @@ public class ExamService {
                        StudentGroupMemberRepository studentGroupMemberRepository,
                        StudentGroupRepository studentGroupRepository,
                        ExamVersionRepository examVersionRepository,
+                       ExamReleaseRepository examReleaseRepository,
                        ExamIntegrityService examIntegrityService,
                        ExamApprovalService examApprovalService) {
         this.examRepository = examRepository;
@@ -107,6 +116,7 @@ public class ExamService {
         this.studentGroupMemberRepository = studentGroupMemberRepository;
         this.studentGroupRepository = studentGroupRepository;
         this.examVersionRepository = examVersionRepository;
+        this.examReleaseRepository = examReleaseRepository;
         this.examIntegrityService = examIntegrityService;
         this.examApprovalService = examApprovalService;
     }
@@ -117,7 +127,7 @@ public class ExamService {
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Exam not found: " + examId));
 
         if (authentication == null) {
-            throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Authentication required");
+            throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, AppConstants.ERR_UNAUTHORIZED);
         }
 
         boolean studentView = isStudent(authentication);
@@ -129,10 +139,16 @@ public class ExamService {
 
             List<Long> userGroupIds = getUserGroupIds(authentication.getName());
             LocalDateTime now = LocalDateTime.now();
-            if (!isExamVisibleToStudent(exam, now, userGroupIds, authentication.getName())) {
-                throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Student is not assigned to this exam");
+            if (isExamRevokedForStudent(exam, userGroupIds)) {
+                throw new ResponseStatusException(HttpStatus.CONFLICT, "Đề thi đã bị thu hồi khẩn cấp.");
             }
-            return toResponse(exam, authentication);
+            ExamRelease activeRelease = findMatchingReleaseForStudent(exam, userGroupIds, now, false)
+                    .orElseThrow(() -> new ResponseStatusException(HttpStatus.FORBIDDEN,
+                            "Đề thi chưa được phát hành cho lớp của bạn hoặc chưa đến khung giờ làm bài."));
+            if (!isAttemptAvailableForStudent(exam, student)) {
+                throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Bạn đã hết lượt làm bài cho đề thi này.");
+            }
+            return toStudentResponse(exam, activeRelease, student);
         }
 
         User currentUser = userRepository.findByUsername(authentication.getName()).orElse(null);
@@ -142,52 +158,46 @@ public class ExamService {
 
     @Transactional(readOnly = true)
     public List<ExamResponse> getExams(Authentication authentication) {
-        boolean studentView = authentication != null && authentication.getAuthorities().stream()
-                .anyMatch(authority -> "ROLE_STUDENT".equals(authority.getAuthority()));
+        boolean studentView = isStudent(authentication);
         LocalDateTime now = LocalDateTime.now();
 
-        List<Long> userGroupIds = null;
         if (studentView) {
-            userGroupIds = userRepository.findByUsername(authentication.getName())
-                    .map(user -> studentGroupMemberRepository.findByUserId(user.getId()).stream()
-                            .map(m -> m.getGroup().getId())
-                            .collect(Collectors.toList()))
-                    .orElse(null);
+            User student = userRepository.findByUsername(authentication.getName()).orElse(null);
+            if (student == null) {
+                return List.of();
+            }
+            List<Long> userGroupIds = getUserGroupIds(student);
+            if (userGroupIds.isEmpty()) {
+                return List.of();
+            }
+            return resolveStudentReleases(userGroupIds, now, true, student).stream()
+                    .map(release -> toStudentResponse(release.getExamVersion().getExam(), release, student))
+                    .collect(Collectors.toList());
         }
 
-        List<Long> finalUserGroupIds = userGroupIds;
         return examRepository.findAll().stream()
-                .filter(exam -> !studentView || isExamVisibleToStudent(exam, now, finalUserGroupIds, authentication == null ? null : authentication.getName(), true))
                 .map(exam -> toResponse(exam, authentication))
                 .collect(Collectors.toList());
     }
 
     @Transactional(readOnly = true)
     public List<ExamResponse> getScheduledExams(Authentication authentication) {
-        boolean studentView = authentication != null && authentication.getAuthorities().stream()
-                .anyMatch(authority -> "ROLE_STUDENT".equals(authority.getAuthority()));
+        boolean studentView = isStudent(authentication);
         LocalDateTime now = LocalDateTime.now();
 
         if (studentView) {
-            List<Long> userGroupIds = userRepository.findByUsername(authentication.getName())
-                    .map(user -> studentGroupMemberRepository.findByUserId(user.getId()).stream()
-                            .map(m -> m.getGroup().getId())
-                            .collect(Collectors.toList()))
-                    .orElse(List.of());
-
+            User student = userRepository.findByUsername(authentication.getName()).orElse(null);
+            if (student == null) {
+                return List.of();
+            }
+            List<Long> userGroupIds = getUserGroupIds(student);
             if (userGroupIds.isEmpty()) {
                 return List.of();
             }
 
-            return examRepository.findDistinctByGroups_IdIn(userGroupIds).stream()
-                    .filter(exam -> exam.getStartTime() != null || exam.getEndTime() != null)
-                    .filter(exam -> isExamVisibleToStudent(exam, now, userGroupIds, authentication.getName(), true))
-                    .sorted((left, right) -> {
-                        LocalDateTime leftTime = left.getStartTime() != null ? left.getStartTime() : LocalDateTime.MAX;
-                        LocalDateTime rightTime = right.getStartTime() != null ? right.getStartTime() : LocalDateTime.MAX;
-                        return leftTime.compareTo(rightTime);
-                    })
-                    .map(exam -> toResponse(exam, authentication))
+            return resolveStudentReleases(userGroupIds, now, true, student).stream()
+                    .sorted(Comparator.comparing(ExamRelease::getStartTime, Comparator.nullsLast(LocalDateTime::compareTo)))
+                    .map(release -> toStudentResponse(release.getExamVersion().getExam(), release, student))
                     .collect(Collectors.toList());
         }
 
@@ -205,7 +215,7 @@ public class ExamService {
     @Transactional(readOnly = true)
     public List<ExamResponse> getMyValidAndUpcomingExams(Authentication authentication) {
         if (authentication == null) {
-            throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Authentication required");
+            throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, AppConstants.ERR_UNAUTHORIZED);
         }
 
         if (!isStudent(authentication)) {
@@ -215,60 +225,138 @@ public class ExamService {
         User student = userRepository.findByUsername(authentication.getName())
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.FORBIDDEN, "Student not found"));
 
-        List<Long> userGroupIds = studentGroupMemberRepository.findByUserId(student.getId()).stream()
-                .map(member -> member.getGroup().getId())
-                .distinct()
-                .collect(Collectors.toList());
-
+        List<Long> userGroupIds = getUserGroupIds(student);
         if (userGroupIds.isEmpty()) {
             return List.of();
         }
 
         LocalDateTime now = LocalDateTime.now();
-
-        return examRepository.findDistinctByGroups_IdIn(userGroupIds).stream()
-                .filter(exam -> exam.getGroups() != null && !exam.getGroups().isEmpty())
-                .filter(exam -> exam.getGroups().stream().anyMatch(group -> userGroupIds.contains(group.getId())))
-                .filter(exam -> exam.getEndTime() == null || !now.isAfter(exam.getEndTime()))
-                .filter(exam -> !isAttemptAvailableForStudent(exam, student) ? false : true)
-                .sorted(Comparator.comparing(Exam::getStartTime, Comparator.nullsLast(LocalDateTime::compareTo)))
-                .map(exam -> toResponse(exam, authentication))
+        return resolveStudentReleases(userGroupIds, now, true, student).stream()
+                .sorted(Comparator.comparing(ExamRelease::getStartTime, Comparator.nullsLast(LocalDateTime::compareTo)))
+                .map(release -> toStudentResponse(release.getExamVersion().getExam(), release, student))
                 .collect(Collectors.toList());
     }
 
-    private boolean isExamVisibleToStudent(Exam exam, LocalDateTime now, List<Long> userGroupIds, String username) {
-        return isExamVisibleToStudent(exam, now, userGroupIds, username, false);
+    private List<ExamRelease> resolveStudentReleases(List<Long> userGroupIds,
+                                                     LocalDateTime now,
+                                                     boolean includeUpcoming,
+                                                     User student) {
+        if (userGroupIds == null || userGroupIds.isEmpty()) {
+            return List.of();
+        }
+        Map<Long, ExamRelease> deduplicatedByExam = new LinkedHashMap<>();
+        for (ExamRelease release : examReleaseRepository.findByStudentGroupIdsWithDetails(userGroupIds)) {
+            if (!isReleaseAccessibleAtMoment(release, now, includeUpcoming)) {
+                continue;
+            }
+            Exam exam = release.getExamVersion().getExam();
+            if (!isAttemptAvailableForStudent(exam, student)) {
+                continue;
+            }
+            deduplicatedByExam.putIfAbsent(exam.getId(), release);
+        }
+        return new ArrayList<>(deduplicatedByExam.values());
     }
 
-    private boolean isExamVisibleToStudent(Exam exam, LocalDateTime now, List<Long> userGroupIds, String username, boolean includeUpcoming) {
-        if (exam.getStartTime() != null && now.isBefore(exam.getStartTime()) && !includeUpcoming) {
-            return false;
-        }
-        if (exam.getEndTime() != null && now.isAfter(exam.getEndTime())) {
-            return false;
-        }
-        if (exam.getGroups() == null || exam.getGroups().isEmpty()) {
-            return false;
-        }
+    private Optional<ExamRelease> findMatchingReleaseForStudent(Exam exam,
+                                                              List<Long> userGroupIds,
+                                                              LocalDateTime now,
+                                                              boolean includeUpcoming) {
         if (userGroupIds == null || userGroupIds.isEmpty()) {
+            return Optional.empty();
+        }
+        return examReleaseRepository.findByExamIdAndStudentGroupIdsWithDetails(exam.getId(), userGroupIds).stream()
+                .filter(release -> isReleaseAccessibleAtMoment(release, now, includeUpcoming))
+                .findFirst();
+    }
+
+    private boolean isReleaseAccessibleAtMoment(ExamRelease release, LocalDateTime now, boolean includeUpcoming) {
+        if (release == null || release.getStatus() == null || !release.getStatus().isActive()) {
             return false;
         }
-        if (!exam.getGroups().stream().anyMatch(g -> userGroupIds.contains(g.getId()))) {
+        ExamVersion version = release.getExamVersion();
+        if (version == null || !isVersionReleasableStatus(version.getStatus())) {
             return false;
         }
-        if (username != null && userRepository.findByUsername(username).isPresent()) {
-            User student = userRepository.findByUsername(username).get();
-            if (!isAttemptAvailableForStudent(exam, student)) {
-                return false;
-            }
+        if (release.getEndTime() != null && now.isAfter(release.getEndTime())) {
+            return false;
+        }
+        if (!includeUpcoming && release.getStartTime() != null && now.isBefore(release.getStartTime())) {
+            return false;
         }
         return true;
     }
 
+    private boolean isVersionReleasableStatus(ExamStatus status) {
+        return status == ExamStatus.APPROVED
+                || status == ExamStatus.SCHEDULED
+                || status == ExamStatus.RELEASED;
+    }
+
+    private boolean isExamRevokedForStudent(Exam exam, List<Long> userGroupIds) {
+        if (exam.getCurrentVersion() != null && exam.getCurrentVersion().getStatus() == ExamStatus.REVOKED) {
+            return true;
+        }
+        if (userGroupIds == null || userGroupIds.isEmpty()) {
+            return false;
+        }
+        List<ExamRelease> releases = examReleaseRepository.findByExamIdAndStudentGroupIdsWithDetails(exam.getId(), userGroupIds);
+        boolean hasRevoked = releases.stream().anyMatch(r -> r.getStatus() == ReleaseStatus.REVOKED);
+        boolean hasActive = releases.stream().anyMatch(r -> r.getStatus().isActive());
+        return hasRevoked && !hasActive;
+    }
+
+    private ExamRelease requireActiveStudentReleaseOrThrow(Exam exam, User student, LocalDateTime now, String action) {
+        List<Long> userGroupIds = getUserGroupIds(student);
+        if (isExamRevokedForStudent(exam, userGroupIds)) {
+            auditLogService.logSecurityAlert(
+                    student.getId(),
+                    AuditLogService.ACTION_UNAUTHORIZED_ACCESS,
+                    AppConstants.RESOURCE_EXAM,
+                    exam.getId(),
+                    AuditResult.deny,
+                    "Student attempted " + action + " on revoked exam " + exam.getId()
+            );
+            throw new IllegalStateException("Đề thi đã bị thu hồi khẩn cấp, phiên làm bài đã bị hủy và không thể tiếp tục.");
+        }
+
+        Optional<ExamRelease> activeRelease = findMatchingReleaseForStudent(exam, userGroupIds, now, false);
+        if (activeRelease.isEmpty()) {
+            auditLogService.logSecurityAlert(
+                    student.getId(),
+                    AuditLogService.ACTION_UNAUTHORIZED_ACCESS,
+                    AppConstants.RESOURCE_EXAM,
+                    exam.getId(),
+                    AuditResult.deny,
+                    "Student denied " + action + " for exam " + exam.getId() + ": no active ExamRelease in window"
+            );
+            throw new AccessDeniedException("Đề thi chưa được phát hành cho lớp của bạn hoặc đã ngoài khung giờ làm bài.");
+        }
+
+        List<ExamResult> attempts = examResultRepository.findByStudentIdAndExamIdOrderByAttemptNumberAsc(student.getId(), exam.getId());
+        boolean hasDoing = attempts.stream().anyMatch(r -> r.getStatus() == ExamResultStatus.DOING);
+        boolean hasCancelledOnly = !hasDoing && attempts.stream().anyMatch(r -> r.getStatus() == ExamResultStatus.CANCELLED)
+                && attempts.stream().noneMatch(r -> r.getStatus() == ExamResultStatus.SUBMITTED);
+        if (hasCancelledOnly && (exam.getMaxAttempts() == null || attempts.size() >= exam.getMaxAttempts())) {
+            throw new IllegalStateException("Phiên làm bài của bạn đã bị hủy do thu hồi đề thi.");
+        }
+
+        return activeRelease.get();
+    }
+
+    private List<Long> getUserGroupIds(User user) {
+        if (user == null || user.getId() == null) {
+            return List.of();
+        }
+        return studentGroupMemberRepository.findByUserId(user.getId()).stream()
+                .map(m -> m.getGroup().getId())
+                .distinct()
+                .collect(Collectors.toList());
+    }
+
     private List<Long> getUserGroupIds(String username) {
         return userRepository.findByUsername(username)
-                .map(user -> studentGroupMemberRepository.findByUserId(user.getId()).stream()
-                        .map(m -> m.getGroup().getId()).collect(Collectors.toList()))
+                .map(this::getUserGroupIds)
                 .orElse(List.of());
     }
 
@@ -286,16 +374,22 @@ public class ExamService {
         }
 
         boolean hasActiveAttempt = attempts.stream().anyMatch(result -> result.getStatus() == ExamResultStatus.DOING);
-        long submittedAttempts = attempts.stream().filter(result -> result.getStatus() == ExamResultStatus.SUBMITTED).count();
-        return hasActiveAttempt || submittedAttempts < maxAttempts;
+        long consumedAttempts = attempts.stream()
+                .filter(result -> result.getStatus() == ExamResultStatus.SUBMITTED || result.getStatus() == ExamResultStatus.CANCELLED)
+                .count();
+        return hasActiveAttempt || consumedAttempts < maxAttempts;
     }
 
     private ExamResult resolveOrCreateAttempt(Exam exam, User student, LocalDateTime now) {
+        return resolveOrCreateAttempt(exam, student, now, exam.getEndTime());
+    }
+
+    private ExamResult resolveOrCreateAttempt(Exam exam, User student, LocalDateTime now, LocalDateTime effectiveEndTime) {
         List<ExamResult> attempts = examResultRepository.findByStudentIdAndExamIdOrderByAttemptNumberAsc(student.getId(), exam.getId());
 
         for (ExamResult attempt : attempts) {
             if (attempt.getStatus() == ExamResultStatus.DOING) {
-                if (exam.getEndTime() != null && now.isAfter(exam.getEndTime())) {
+                if (effectiveEndTime != null && now.isAfter(effectiveEndTime)) {
                     return finalizeAttempt(attempt, "Auto-submitted because the exam window ended");
                 }
                 return attempt;
@@ -323,8 +417,26 @@ public class ExamService {
         examResultRepository.findAll().stream()
                 .filter(result -> result.getExam() != null)
                 .filter(result -> result.getStatus() == ExamResultStatus.DOING)
-                .filter(result -> result.getExam().getEndTime() != null && !now.isBefore(result.getExam().getEndTime()))
+                .filter(result -> isAttemptWindowExpired(result, now))
                 .forEach(result -> finalizeAttempt(result, "Auto-submitted because the exam window ended"));
+    }
+
+    private boolean isAttemptWindowExpired(ExamResult result, LocalDateTime now) {
+        Exam exam = result.getExam();
+        if (exam.getEndTime() != null && !now.isBefore(exam.getEndTime())) {
+            return true;
+        }
+        List<Long> groupIds = getUserGroupIds(result.getStudent());
+        if (groupIds.isEmpty()) {
+            return false;
+        }
+        List<ExamRelease> releases = examReleaseRepository.findByExamIdAndStudentGroupIdsWithDetails(exam.getId(), groupIds);
+        if (releases.isEmpty()) {
+            return false;
+        }
+        boolean hasOpenRelease = releases.stream()
+                .anyMatch(r -> r.getStatus().isActive() && !now.isAfter(r.getEndTime()));
+        return !hasOpenRelease;
     }
 
     private ExamResult finalizeAttempt(ExamResult result, String reason) {
@@ -339,24 +451,33 @@ public class ExamService {
         return examResultRepository.save(result);
     }
 
-    @Transactional(readOnly = true)
+    @Transactional
     public List<ExamQuestionResponse> getExamQuestions(Long examId, Authentication authentication) {
         Exam exam = examRepository.findById(examId)
                 .orElseThrow(() -> new ResourceNotFoundException("Exam not found: " + examId));
         User currentUser = authentication == null ? null : userRepository.findByUsername(authentication.getName()).orElse(null);
+        LocalDateTime now = LocalDateTime.now();
+
+        ExamVersion versionToVerify = exam.getCurrentVersion();
+        ExamRelease activeRelease = null;
+
         if (isStudent(authentication)) {
-            if (!isExamVisibleToStudent(exam, LocalDateTime.now(),
-                    getUserGroupIds(authentication.getName()), authentication.getName())) {
-                throw new IllegalArgumentException("Exam is no longer available");
+            if (currentUser == null) {
+                throw new AccessDeniedException(AppConstants.ERR_UNAUTHORIZED);
             }
+            activeRelease = requireActiveStudentReleaseOrThrow(exam, currentUser, now, "getExamQuestions");
+            versionToVerify = activeRelease.getExamVersion();
         } else {
             verifyExamOwnership(exam, currentUser, PermissionConstants.QUESTION_VIEW);
         }
 
-        if (exam.getCurrentVersion() != null
-                && exam.getCurrentVersion().getIntegrityTag() != null
-                && !exam.getCurrentVersion().getIntegrityTag().isBlank()) {
-            examIntegrityService.verifyExamVersion(exam, exam.getCurrentVersion(), currentUser);
+        if (versionToVerify != null
+                && ((versionToVerify.getIntegrityTag() != null && !versionToVerify.getIntegrityTag().isBlank()) || activeRelease != null)) {
+            examIntegrityService.verifyExamVersion(exam, versionToVerify, currentUser);
+        }
+
+        if (isStudent(authentication)) {
+            resolveOrCreateAttempt(exam, currentUser, now, activeRelease.getEndTime());
         }
 
         // Học sinh không được nhận đáp án đúng / giải thích trong lúc làm bài.
@@ -636,15 +757,17 @@ public class ExamService {
         User student = userRepository.findByUsername(authentication.getName())
                 .orElseThrow(() -> new ResourceNotFoundException("User not found: " + authentication.getName()));
 
-        if (isStudent(authentication) && !isAttemptAvailableForStudent(exam, student)) {
-            throw new IllegalStateException("Max attempts reached for this exam.");
-        }
-        if (isStudent(authentication) && !isExamVisibleToStudent(exam, now,
-                getUserGroupIds(authentication.getName()), authentication.getName())) {
-            throw new IllegalArgumentException("Exam is no longer available");
+        LocalDateTime effectiveEndTime = exam.getEndTime();
+        if (isStudent(authentication)) {
+            ExamRelease activeRelease = requireActiveStudentReleaseOrThrow(exam, student, now, "submitExam");
+            if (!isAttemptAvailableForStudent(exam, student)) {
+                throw new IllegalStateException("Max attempts reached for this exam.");
+            }
+            examIntegrityService.verifyExamVersion(exam, activeRelease.getExamVersion(), student);
+            effectiveEndTime = activeRelease.getEndTime();
         }
 
-        ExamResult result = resolveOrCreateAttempt(exam, student, now);
+        ExamResult result = resolveOrCreateAttempt(exam, student, now, effectiveEndTime);
 
         if (result.getStatus() == ExamResultStatus.SUBMITTED) {
             throw new IllegalStateException("Max attempts reached for this exam.");
@@ -765,6 +888,41 @@ public class ExamService {
                 .orElse(1);
     }
 
+    private ExamResponse toStudentResponse(Exam exam, ExamRelease release, User student) {
+        List<Long> groupIds = release != null && release.getStudentGroup() != null
+                ? List.of(release.getStudentGroup().getId())
+                : (exam.getGroups() == null ? null : exam.getGroups().stream().map(StudentGroup::getId).collect(Collectors.toList()));
+
+        String status = student != null ? resolveStudentExamStatus(exam, release, student) : null;
+        if (status == null) {
+            status = exam.getStatus() != null ? exam.getStatus().name() : "DRAFT";
+        }
+
+        Integer versionNo = release != null && release.getExamVersion() != null
+                ? release.getExamVersion().getVersionNo()
+                : (exam.getCurrentVersion() != null ? exam.getCurrentVersion().getVersionNo() : 1);
+
+        return ExamResponse.builder()
+                .id(exam.getId())
+                .code(exam.getCode())
+                .title(exam.getTitle())
+                .durationMinutes(exam.getDurationMinutes())
+                .scorePerQuestion(exam.getScorePerQuestion())
+                .startTime(release != null ? release.getStartTime() : exam.getStartTime())
+                .endTime(release != null ? release.getEndTime() : exam.getEndTime())
+                .maxAttempts(exam.getMaxAttempts() == null ? 1 : exam.getMaxAttempts())
+                .shuffleQuestions(exam.getShuffleQuestions())
+                .shuffleAnswers(exam.getShuffleAnswers())
+                .showAnswersAfterSubmit(exam.getShowAnswersAfterSubmit())
+                .status(status)
+                .versionNo(versionNo)
+                .releaseId(release != null ? release.getId() : null)
+                .releaseStatus(release != null && release.getStatus() != null ? release.getStatus().name() : null)
+                .groupIds(groupIds)
+                .totalQuestions(exam.getExamQuestions() != null ? exam.getExamQuestions().size() : 0)
+                .build();
+    }
+
     private ExamResponse toResponse(Exam exam) {
         return toResponse(exam, null);
     }
@@ -777,7 +935,7 @@ public class ExamService {
         if (authentication != null && isStudent(authentication)) {
             User student = userRepository.findByUsername(authentication.getName()).orElse(null);
             if (student != null) {
-                status = resolveStudentExamStatus(exam, student);
+                status = resolveStudentExamStatus(exam, null, student);
             }
         }
         if (status == null) {
@@ -803,10 +961,11 @@ public class ExamService {
                 .build();
     }
 
-    private String resolveStudentExamStatus(Exam exam, User student) {
+    private String resolveStudentExamStatus(Exam exam, ExamRelease release, User student) {
         List<ExamResult> attempts = examResultRepository.findByStudentIdAndExamIdOrderByAttemptNumberAsc(student.getId(), exam.getId());
+        LocalDateTime effectiveEndTime = release != null && release.getEndTime() != null ? release.getEndTime() : exam.getEndTime();
         if (attempts.isEmpty()) {
-            return exam.getEndTime() != null && LocalDateTime.now().isAfter(exam.getEndTime()) ? "EXPIRED" : "NOT_STARTED";
+            return effectiveEndTime != null && LocalDateTime.now().isAfter(effectiveEndTime) ? "EXPIRED" : "NOT_STARTED";
         }
         if (attempts.stream().anyMatch(result -> result.getStatus() == ExamResultStatus.DOING)) {
             return "IN_PROGRESS";

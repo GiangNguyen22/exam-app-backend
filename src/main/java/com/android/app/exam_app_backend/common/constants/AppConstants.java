@@ -23,6 +23,7 @@ public final class AppConstants {
     // ==========================================
     public static final String RESOURCE_EXAM = "exam";
     public static final String RESOURCE_EXAM_VERSION = "exam_version";
+    public static final String RESOURCE_EXAM_RELEASE = "exam_release";
     public static final String RESOURCE_EXAM_QUESTION = "exam_question";
     public static final String RESOURCE_QUESTION = "question";
     public static final String RESOURCE_USER = "user";
@@ -48,6 +49,9 @@ public final class AppConstants {
     public static final String MSG_EXAM_REJECTED = "Exam rejected";
     public static final String MSG_EXAM_REVIEW_STARTED = "Exam review started";
     public static final String MSG_EXAM_INTEGRITY_VERIFIED = "Exam integrity verified";
+    public static final String MSG_EXAM_RELEASED = "Exam released";
+    public static final String MSG_EXAM_REVOKED = "Exam revoked";
+    public static final String MSG_EXAM_RELEASES_RETRIEVED = "Exam releases retrieved";
     public static final String MSG_AUDIT_LOGS_RETRIEVED = "Audit logs retrieved";
     public static final String MSG_LOGIN_SUCCESS = "Login successfully";
 

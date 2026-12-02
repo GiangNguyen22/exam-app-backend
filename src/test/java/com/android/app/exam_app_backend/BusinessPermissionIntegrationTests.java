@@ -273,12 +273,12 @@ class BusinessPermissionIntegrationTests {
         return Long.parseLong(response.substring(from, to).trim());
     }
 
-    private Long createExamAndGetId(String teacherToken) throws Exception {
+    private Long createExamAndGetId(String ownerToken) throws Exception {
         String content = testGroupId != null
                 ? "{\"title\":\"Midterm\",\"durationMinutes\":60,\"scorePerQuestion\":1,\"groupIds\":[" + testGroupId + "]}"
                 : "{\"title\":\"Midterm\",\"durationMinutes\":60,\"scorePerQuestion\":1}";
         MvcResult examResult = mockMvc.perform(post("/api/exams")
-                        .header("Authorization", "Bearer " + teacherToken)
+                        .header("Authorization", "Bearer " + ownerToken)
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(content))
                 .andExpect(status().isOk())
@@ -292,7 +292,38 @@ class BusinessPermissionIntegrationTests {
         if (to < 0) {
             to = response.indexOf("}", from);
         }
-        return Long.parseLong(response.substring(from, to).trim());
+        Long examId = Long.parseLong(response.substring(from, to).trim());
+
+        String questionPayload = "{\"subjectId\":1,\"topicId\":1,\"content\":\"Sample question for exam " + examId + "\",\"type\":\"SINGLE\",\"difficulty\":\"EASY\",\"orderIndex\":1,\"score\":1,\"answers\":[{\"content\":\"Correct\",\"correct\":true},{\"content\":\"Wrong\",\"correct\":false}]}";
+        mockMvc.perform(post("/api/exams/" + examId + "/questions")
+                        .header("Authorization", "Bearer " + ownerToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(questionPayload))
+                .andExpect(status().isOk());
+
+        mockMvc.perform(post("/api/exams/" + examId + "/submit-review")
+                        .header("Authorization", "Bearer " + ownerToken))
+                .andExpect(status().isOk());
+
+        String approverToken = loginAndExtractToken("approver1", "approver123");
+        mockMvc.perform(post("/api/approvals/exams/" + examId + "/approve")
+                        .header("Authorization", "Bearer " + approverToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"comment\":\"Approved for integration test\"}"))
+                .andExpect(status().isOk());
+
+        if (testGroupId != null) {
+            String startTime = java.time.LocalDateTime.now().minusMinutes(5).withNano(0).toString();
+            String endTime = java.time.LocalDateTime.now().plusMinutes(55).withNano(0).toString();
+            String releasePayload = "{\"groupIds\":[" + testGroupId + "],\"startTime\":\"" + startTime + "\",\"endTime\":\"" + endTime + "\"}";
+            mockMvc.perform(post("/api/releases/exams/" + examId)
+                            .header("Authorization", "Bearer " + ownerToken)
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content(releasePayload))
+                    .andExpect(status().isOk());
+        }
+
+        return examId;
     }
 
     private Long getCurrentUserId(String token) throws Exception {

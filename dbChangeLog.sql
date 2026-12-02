@@ -106,3 +106,32 @@ WHERE r.name = 'TEACHER' AND p.name IN ('exam:submitReview', 'exam:release', 'ex
 INSERT IGNORE INTO `role_permissions` (`role_id`, `permission_id`)
 SELECT r.id, p.id FROM `roles` r, `permissions` p
 WHERE r.name = 'ADMIN' AND p.name IN ('exam:submitReview', 'exam:review', 'exam:approve', 'exam:reject', 'exam:release', 'exam:revoke');
+
+-- -----------------------------------------------------------------------------
+-- [v1.4.0] 2026-12-02: Quản lý Phát hành & Thu hồi Đề thi (TASK-T5)
+-- -----------------------------------------------------------------------------
+
+CREATE TABLE IF NOT EXISTS `exam_releases` (
+    `id` BIGINT AUTO_INCREMENT PRIMARY KEY,
+    `exam_version_id` BIGINT NOT NULL,
+    `student_group_id` BIGINT NOT NULL,
+    `start_time` DATETIME NOT NULL,
+    `end_time` DATETIME NOT NULL,
+    `status` VARCHAR(30) NOT NULL DEFAULT 'RELEASED',
+    `released_by` BIGINT NOT NULL,
+    `released_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    `revoked_by` BIGINT NULL,
+    `revoked_at` DATETIME NULL,
+    `revoke_reason` TEXT NULL,
+    `entity_version` BIGINT DEFAULT 0,
+    `created_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    `updated_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    CONSTRAINT `fk_exam_releases_version` FOREIGN KEY (`exam_version_id`) REFERENCES `exam_versions` (`id`) ON DELETE CASCADE,
+    CONSTRAINT `fk_exam_releases_group` FOREIGN KEY (`student_group_id`) REFERENCES `student_groups` (`id`) ON DELETE CASCADE,
+    CONSTRAINT `fk_exam_releases_released_by` FOREIGN KEY (`released_by`) REFERENCES `users` (`id`),
+    CONSTRAINT `fk_exam_releases_revoked_by` FOREIGN KEY (`revoked_by`) REFERENCES `users` (`id`),
+    INDEX `idx_exam_releases_version_id` (`exam_version_id`),
+    INDEX `idx_exam_releases_group_id` (`student_group_id`),
+    INDEX `idx_exam_releases_status` (`status`),
+    INDEX `idx_exam_releases_window` (`start_time`, `end_time`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;

@@ -26,7 +26,7 @@ Mỗi lần thay đổi cấu trúc DB, lập trình viên/AI cần ghi một m�
 | `v1.2.0` | 2026-11-24 | Team | Bổ sung bảng `exam_versions` (version_no, status, integrity_tag) & khóa sửa đổi đề thi. | **Đã áp dụng** |
 | `v1.2.1` | 2026-11-24 | Team | Áp dụng mã hóa trường dữ liệu CSDL (AES-256-GCM) cho `Question` và `Answer`. | **Đã áp dụng** |
 | `v1.3.0` | 2026-11-25 | Team | Bổ sung bảng `exam_approvals` (Maker-Checker CHECK constraint), role `APPROVER` & 6 permissions mới (`exam:submitReview`, `exam:review`, `exam:approve`, `exam:reject`, `exam:release`, `exam:revoke`). | **Đã áp dụng** |
-| `v1.4.0` | - | - | Bổ sung bảng `exam_releases` (phát hành theo lớp, khung giờ và thu hồi). | **Chờ triển khai** |
+| `v1.4.0` | 2026-12-02 | Team | Bổ sung bảng `exam_releases` (phát hành theo lớp, khung giờ và thu hồi khẩn cấp). | **Đã áp dụng** |
 
 ---
 
@@ -155,3 +155,45 @@ DROP TABLE IF EXISTS `exam_approvals`;
 * **Entities JPA liên quan**:
   * Tạo mới: `com.android.app.exam_app_backend.entity.ExamApproval`, `com.android.app.exam_app_backend.entity.enums.ApprovalDecision`
   * Sửa: `com.android.app.exam_app_backend.entity.AuditLog` (bổ sung `@Immutable` và `@PreUpdate/@PreRemove`)
+
+### [v1.4.0] - Quản lý Phát hành & Thu hồi Đề thi An toàn (TASK-T5)
+* **Ngày**: 2026-12-02
+* **Task liên quan**: `TASK-T5`
+* **Mục đích**:
+  * Quản lý phát hành phiên bản đề thi đã được `APPROVED` theo từng lớp/nhóm thí sinh (`student_group_id`) và khung giờ (`start_time`, `end_time`).
+  * Hỗ trợ thu hồi khẩn cấp (`REVOKED`), hủy hiệu lực phiên làm bài đang diễn ra và lưu vết người thu hồi, thời điểm, lý do.
+  * Hỗ trợ Optimistic Locking (`entity_version`).
+* **SQL DDL**:
+```sql
+CREATE TABLE IF NOT EXISTS `exam_releases` (
+    `id` BIGINT AUTO_INCREMENT PRIMARY KEY,
+    `exam_version_id` BIGINT NOT NULL,
+    `student_group_id` BIGINT NOT NULL,
+    `start_time` DATETIME NOT NULL,
+    `end_time` DATETIME NOT NULL,
+    `status` VARCHAR(30) NOT NULL DEFAULT 'RELEASED',
+    `released_by` BIGINT NOT NULL,
+    `released_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    `revoked_by` BIGINT NULL,
+    `revoked_at` DATETIME NULL,
+    `revoke_reason` TEXT NULL,
+    `entity_version` BIGINT DEFAULT 0,
+    `created_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    `updated_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    CONSTRAINT `fk_exam_releases_version` FOREIGN KEY (`exam_version_id`) REFERENCES `exam_versions` (`id`) ON DELETE CASCADE,
+    CONSTRAINT `fk_exam_releases_group` FOREIGN KEY (`student_group_id`) REFERENCES `student_groups` (`id`) ON DELETE CASCADE,
+    CONSTRAINT `fk_exam_releases_released_by` FOREIGN KEY (`released_by`) REFERENCES `users` (`id`),
+    CONSTRAINT `fk_exam_releases_revoked_by` FOREIGN KEY (`revoked_by`) REFERENCES `users` (`id`),
+    INDEX `idx_exam_releases_version_id` (`exam_version_id`),
+    INDEX `idx_exam_releases_group_id` (`student_group_id`),
+    INDEX `idx_exam_releases_status` (`status`),
+    INDEX `idx_exam_releases_window` (`start_time`, `end_time`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+```
+* **Rollback SQL**:
+```sql
+DROP TABLE IF EXISTS `exam_releases`;
+```
+* **Entities JPA liên quan**:
+  * Tạo mới: `com.android.app.exam_app_backend.entity.ExamRelease`, `com.android.app.exam_app_backend.entity.enums.ReleaseStatus`
+  * Sửa: `com.android.app.exam_app_backend.service.ExamService` (chuyển luồng học sinh sang đối chiếu `ExamRelease`)
