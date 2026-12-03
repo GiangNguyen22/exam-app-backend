@@ -2,10 +2,13 @@ package com.android.app.exam_app_backend.controller;
 
 import com.android.app.exam_app_backend.common.dto.ApiResponse;
 import com.android.app.exam_app_backend.entity.User;
+import com.android.app.exam_app_backend.exception.ResourceNotFoundException;
 import com.android.app.exam_app_backend.payload.ProctoringEventRequest;
 import com.android.app.exam_app_backend.payload.ProctoringEventResponse;
 import com.android.app.exam_app_backend.payload.ProctoringSummaryResponse;
 import com.android.app.exam_app_backend.repository.UserRepository;
+import com.android.app.exam_app_backend.security.PermissionConstants;
+import com.android.app.exam_app_backend.security.annotation.RequireAnyPermission;
 import com.android.app.exam_app_backend.service.ProctoringEventService;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
@@ -32,7 +35,7 @@ public class ProctoringEventController {
             @RequestBody ProctoringEventRequest request,
             Authentication authentication) {
         User user = userRepository.findByUsername(authentication.getName())
-                .orElseThrow(() -> new RuntimeException("User not found: " + authentication.getName()));
+                .orElseThrow(() -> new ResourceNotFoundException("User not found: " + authentication.getName()));
         return ResponseEntity.ok(ApiResponse.<ProctoringEventResponse>builder()
                 .success(true)
                 .code(HttpStatus.OK.value())
@@ -41,25 +44,39 @@ public class ProctoringEventController {
                 .build());
     }
 
+    @RequireAnyPermission({
+            PermissionConstants.EXAM_VIEW_RESULTS,
+            PermissionConstants.EXAM_CREATE,
+            PermissionConstants.EXAM_REVIEW,
+            PermissionConstants.EXAM_APPROVE
+    })
     @GetMapping
     public ResponseEntity<ApiResponse<List<ProctoringEventResponse>>> getEvents(
-            @PathVariable Long examId) {
+            @PathVariable Long examId,
+            Authentication authentication) {
         return ResponseEntity.ok(ApiResponse.<List<ProctoringEventResponse>>builder()
                 .success(true)
                 .code(HttpStatus.OK.value())
                 .message("Events retrieved")
-                .data(service.getEvents(examId))
+                .data(service.getEvents(examId, authentication))
                 .build());
     }
 
+    @RequireAnyPermission({
+            PermissionConstants.EXAM_VIEW_RESULTS,
+            PermissionConstants.EXAM_CREATE,
+            PermissionConstants.EXAM_REVIEW,
+            PermissionConstants.EXAM_APPROVE
+    })
     @GetMapping("/summary")
     public ResponseEntity<ApiResponse<ProctoringSummaryResponse>> getSummary(
-            @PathVariable Long examId) {
+            @PathVariable Long examId,
+            Authentication authentication) {
         return ResponseEntity.ok(ApiResponse.<ProctoringSummaryResponse>builder()
                 .success(true)
                 .code(HttpStatus.OK.value())
                 .message("Summary retrieved")
-                .data(service.getSummary(examId))
+                .data(service.getSummary(examId, authentication))
                 .build());
     }
 }
