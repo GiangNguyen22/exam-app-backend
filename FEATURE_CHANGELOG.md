@@ -37,13 +37,17 @@ Mỗi bản ghi thay đổi cần bao gồm các thông tin:
 | `TASK-S7` | Chuẩn hóa Enum sự kiện giám sát phòng thi | Backend & Android | 2026-11-24 | **Hoàn thành** |
 | `TASK-T2` | Quản lý phiên bản đề (`ExamVersion`) & Khóa sửa khi gửi duyệt | Backend | 2026-11-24 | **Hoàn thành** |
 | `TASK-T6` | Mã hóa nội dung câu hỏi CSDL bằng AES-256-GCM | Backend | 2026-11-24 | **Hoàn thành** |
-| `TASK-T1, T3`| Phê duyệt đề thi Maker-Checker (Role `APPROVER` & Permissions) | Backend | 2026-11-25 | **Hoàn thành (Backend)** |
-| `TASK-T4` | Kiểm tra tính toàn vẹn đề thi bằng Canonical JSON & HMAC-SHA256 | Backend | 2026-11-25 | **Hoàn thành** |
+| `TASK-T1, T3`| Phê duyệt đề thi Maker-Checker (Role `APPROVER` & Permissions) | Backend & Android | 2026-12-03 | **Hoàn thành** |
+| `TASK-T4` | Kiểm tra tính toàn vẹn đề thi bằng Canonical JSON & HMAC-SHA256 | Backend & Android | 2026-12-03 | **Hoàn thành** |
 | `TASK-T7` | Hệ thống Audit Log mở rộng & bất biến (INSERT ONLY + Masking) | Backend | 2026-11-25 | **Hoàn thành** |
 | `REFACTOR-RBAC` | Chuẩn hóa Rules Constants & Custom Annotations (@RequirePermission) thay thế toàn diện @PreAuthorize | Backend | 2026-11-26 | **Hoàn thành** |
-| `TASK-T5` | Quản lý phát hành theo lớp & Thu hồi đề thi khẩn cấp | Backend | 2026-12-02 | **Hoàn thành (Backend)** |
-| `TASK-T9` | Chống gian lận Client: ScreenCaptureCallback, xóa Clipboard | Android | - | Chờ triển khai |
-| `TASK-T10`| Giám sát Live Proctoring qua WebSocket & Cảnh báo tức thì | Backend & Android | - | Chờ triển khai |
+| `TASK-T5, T8` | Quản lý phát hành theo lớp, Thu hồi khẩn cấp & UI Approver/Release | Backend & Android | 2026-12-03 | **Hoàn thành** |
+| `TASK-S8, S9` | Mã hóa AES-256-GCM bộ đệm offline Android & Xóa sạch sau nộp bài | Android | 2026-12-03 | **Hoàn thành** |
+| `TASK-T9` | Chống gian lận Client: ScreenCaptureCallback, xóa Clipboard, Split-Screen | Android | 2026-12-03 | **Hoàn thành** |
+| `TASK-T10`| Giám sát Live Proctoring qua WebSocket STOMP & Cảnh báo tức thì | Backend & Android | 2026-12-03 | **Hoàn thành** |
+| `TASK-T11`| Bộ kiểm thử bảo mật tự động (Maker-Checker, HMAC, Auth, IDOR, WS) | Backend & Android | 2026-12-03 | **Hoàn thành** |
+| `TASK-T12`| Đồng bộ tài liệu kỹ thuật API, Kiến trúc hệ thống & Threat Model | Backend & Android | 2026-12-03 | **Hoàn thành** |
+| `TASK-T13`| Rà soát Hardcode Secrets, Docker PoLP & Production Fail-Fast | Backend & Android | 2026-12-03 | **Hoàn thành** |
 
 ---
 
@@ -319,3 +323,24 @@ Mỗi bản ghi thay đổi cần bao gồm các thông tin:
 #### 4. Kiểm thử & Đảm bảo chất lượng:
 - `ExamReleaseSecurityTest.java`: Kiểm tra chặn phát hành đề chưa duyệt, chặn phát hành đề bị giả mạo DB (HMAC mismatch), chặn học sinh ngoài lớp hoặc ngoài khung giờ, xác nhận học sinh trong lớp & đúng khung giờ lấy câu hỏi và nộp bài bình thường, và xác nhận thu hồi khẩn cấp giữa giờ lập tức hủy phiên `DOING -> CANCELLED`, chặn tải tiếp câu hỏi & nộp bài, kèm đầy đủ Audit Log.
 - Cập nhật `BusinessPermissionIntegrationTests.java` và `ExamServiceStudentExamVisibilityTest.java` theo luồng duyệt + phát hành chính thức.
+
+---
+
+### [TASK-T10, T11, T12, T13] Phase 6: Realtime WebSocket Live Proctoring, Security Audit & Documentation
+* **Ngày thực hiện**: 2026-12-03
+* **Phạm vi tác động**: Backend & Android
+
+#### 1. Mô tả chi tiết chức năng:
+- **WebSocket/STOMP Live Proctoring & Cheat Risk Score**:
+  - Cấu hình `WebSocketConfig` endpoint `/ws-proctoring` với xác thực JWT trên handshake/STOMP `CONNECT` và kiểm tra RBAC/ownership trên `SUBSCRIBE` (`/topic/exam/*/monitor`, `/queue/student/*/alerts`).
+  - Tính `cheatRiskScore` (`0–100`) và `riskLevel` (`LOW`/`MEDIUM`/`HIGH`/`CRITICAL`), phát realtime về phòng giám sát và hỗ trợ giáo viên gửi cảnh báo trực tiếp tới thí sinh (`POST /api/exams/{examId}/proctoring-events/students/{studentId}/alert`, AuditLog `PROCTOR_ALERT_SENT`, endpoint `GET .../my-alerts`).
+- **Tổng rà soát Hardcode Secrets & Production Fail-Fast**:
+  - Loại bỏ mật khẩu fallback trong `application.yaml`, `DataInitializer.java`, `docker/mysql/01-init-users.sh`, `docker/mysql/init-db.sql`, `.env.example`; bổ sung `application-prod.yaml` (`seed-test-users: false`, `ddl-auto: validate`) và `ProdSecurityEnvironmentValidator` fail-fast khi thiếu hoặc dùng secret mẫu trong `prod`.
+- **Cập nhật tài liệu**: Đồng bộ `api-doc.md`, `docs/project_function_and_system_design.md`, `ke_hoach_phat_trien.md`, `FEATURE_CHANGELOG.md`.
+
+#### 2. Danh sách file thay đổi:
+- **Tạo mới**: `WebSocketConfig.java`, `ProctorAlertRequest.java`, `ProctorAlertResponse.java`, `ProdSecurityEnvironmentValidator.java`, `application-prod.yaml`, `ProctoringRealtimeAndSecurityTest.java`, `ProdFailFastSecurityTest.java` (Backend); `ProctoringStompClient.kt` (Android).
+- **Chỉnh sửa**: `ProctoringEventController.java`, `ProctoringEventService.java`, `ProctoringEventResponse.java`, `ProctoringSummaryResponse.java`, `AuditLogService.java`, `AppConstants.java`, `DataInitializer.java`, `application.yaml`, `docker-compose.yml`, `docker/mysql/01-init-users.sh`, `docker/mysql/init-db.sql`, `.env.example`, `.gitignore`, `api-doc.md`, `docs/project_function_and_system_design.md`.
+
+#### 3. Kiểm thử & Đảm bảo chất lượng:
+- `ProctoringRealtimeAndSecurityTest` (STOMP WebSocket + Risk Score 85 CRITICAL + Direct Alert + 403 RBAC) & `ProdFailFastSecurityTest` (Test B5): PASS 100%.

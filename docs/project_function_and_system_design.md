@@ -51,13 +51,7 @@ Responsibilities:
 - return the user roles to the client
 - enforce stateless security using JWT
 
-Default accounts are created at startup by the data initializer:
-
-- admin / admin123
-- teacher1 / teacher123
-- student1 / student123
-
-These accounts are assigned default roles and permissions.
+Seeded bootstrap accounts are created in **non-production profiles only** when `SEED_TEST_USERS=true` and environment credentials (`DEFAULT_*_PASSWORD`) are configured; production profiles disable seeding (`SEED_TEST_USERS=false`) and fail-fast on startup if required secrets are missing.
 
 ### 3.2 Role-Based Access Control (RBAC)
 
@@ -541,22 +535,32 @@ The backend is organized around logical domains:
 - /api/questions: question bank
 - /api/exams: exam operations
 - /api/results: result and report queries
-- /api/groups: student grouping
-- /api/files: upload management
-- /api/ai: AI explanation
-- /api/exams/{examId}/proctoring-events: online proctoring
+- `/api/groups`: student grouping
+- `/api/files`: upload management (UUID storage + Magic Bytes validation)
+- `/api/ai`: AI explanation
+- `/api/approvals`: Maker-Checker exam review workflow (`APPROVER` role) and HMAC-SHA256 integrity verification
+- `/api/releases`: Group-scoped exam release scheduling and emergency revocation
+- `/api/exams/{examId}/proctoring-events`: online proctoring, risk scoring, and direct alerts
+- `/ws-proctoring`: WebSocket/STOMP realtime monitoring (`/topic/exam/*/monitor`) and student alerts (`/queue/student/*/alerts`)
 
 ---
 
-## 7. Operational Notes
+## 7. Security Architecture & Threat Model Controls
+
+### Implemented Hardening Controls
+1. **Transport & Client Storage**: HTTPS enforced in release builds (`network_security_config.xml`), Refresh Token Rotation (`15m` access / `7d` refresh + reuse detection), Android Keystore `AES-256-GCM` encryption for JWTs, offline attempt store, and proctoring buffer.
+2. **RBAC & Anti-IDOR**: Permission matrix using `@RequirePermission` / `@RequireAnyPermission`, ownership verification on exam mutations, question authoring, and proctoring reads/alerts, plus student group & release-window enforcement.
+3. **Exam Data Confidentiality & Integrity**: Field-level `AES-256-GCM` (`AesGcmAttributeConverter`) encrypting `questions.content`, `answers.content`, and `answers.explanation`; Canonical JSON + `HMAC-SHA256` signing verified before release and exam start; immutable `ExamVersion` snapshots.
+4. **Maker-Checker Governance**: Strict separation of duty (`approver.id != exam.createdBy.id`) enforced in both service logic and DB `CHECK` constraint (`exam_approvals`), backed by append-only `AuditLog` with sensitive-token masking.
+5. **Anti-Cheat & Realtime Proctoring**: `FLAG_SECURE`, Android 14+ `ScreenCaptureCallback`, text-selection blocking (`DisableSelection`), clipboard clearing, split-screen detection, weighted `cheatRiskScore` (`0–100`), and STOMP live monitoring + direct proctor warnings.
+6. **Least-Privilege DB & Secrets**: Separate runtime DB account (`exam_app` without `DROP`/`TRUNCATE`), fail-fast `ProdSecurityEnvironmentValidator` rejecting missing/sample secrets in `prod`.
 
 ### Security recommendations
 
-- rotate JWT secret and never expose it in public code
-- use environment variables for production secrets
-- restrict CORS in production
-- enforce HTTPS in production
-- ensure DB credentials stay outside source control
+- rotate `JWT_SECRET`, `EXAM_ENCRYPTION_KEY`, and `INTEGRITY_SECRET_KEY` regularly via environment secrets
+- ensure `.env` and production credentials never enter version control
+- enforce HTTPS/WSS in production behind reverse proxy / TLS termination
+- retain append-only `audit_logs` and proctoring events according to institutional compliance policy
 
 ### Scalability notes
 

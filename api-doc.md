@@ -590,11 +590,51 @@ This application wraps responses in `ApiResponse` and uses HTTP status codes for
 | Subjects / Topics | /api |
 | Questions | /api/questions |
 | Exams | /api/exams |
-| Results | /api/results |
+| Reports & Results | /api/results |
 | Groups | /api/groups |
 | Files | /api/files |
 | Audit logs | /api/audit-logs |
+| Exam Approvals | /api/approvals |
+| Exam Releases & Revocation | /api/releases |
+| Realtime Proctoring (STOMP WS) | /ws-proctoring |
 | AI | /api/ai |
 
-This document summarizes the current API surface of the project as implemented in the backend controllers.
-Do not copy this project 1111
+---
+
+## 18. Security Workflow, Approval, Release & Realtime Proctoring APIs (Added in Phase 1–6)
+
+### 18.1 Authentication Token Rotation & Logout
+- `POST /api/auth/refresh`: Rotate a valid Refresh Token (`refreshToken`) into a fresh Access Token (15m) + Refresh Token (7d); re-using an already rotated token triggers token-family revocation (`401`).
+- `POST /api/auth/logout`: Revoke the active Access Token + Refresh Token immediately.
+
+### 18.2 Exam Versioning & Submission for Review
+- `POST /api/exams/{examId}/submit-review` (`exam:submitReview`): Lock exam editing (`DRAFT` -> `SUBMITTED`) and freeze current `ExamVersion`.
+- `GET /api/exams/{examId}/versions`: Retrieve immutable version history & HMAC integrity status.
+
+### 18.3 Maker-Checker Approval Workflow (`/api/approvals`)
+All approval endpoints enforce the **Four-Eyes / Maker-Checker** rule (`approver.id != exam.createdBy.id`, otherwise `403 Forbidden`) and require `APPROVER` or `ADMIN` permissions:
+- `GET /api/approvals/pending`: List exams pending review (`SUBMITTED`, `IN_REVIEW`).
+- `GET /api/approvals/exams/{examId}`: Full review payload (`ExamReviewDetailResponse`: exam metadata, decrypted questions, version tags, approval history, `integritySigned`).
+- `GET /api/approvals/exams/{examId}/history`: Chronological append-only approval decisions.
+- `POST /api/approvals/exams/{examId}/start-review`: Lock exam into `IN_REVIEW`.
+- `POST /api/approvals/exams/{examId}/approve`: Sign Canonical JSON snapshot with `HMAC-SHA256` and mark version `APPROVED`.
+- `POST /api/approvals/exams/{examId}/request-changes`: Requires mandatory `comment` (`>= 10` chars); creates a new editable `DRAFT` version.
+- `POST /api/approvals/exams/{examId}/reject`: Requires mandatory `comment` (`>= 10` chars); rejects version.
+- `POST /api/approvals/exams/{examId}/verify-integrity`: Recompute HMAC-SHA256 signature and verify zero DB tampering.
+
+### 18.4 Exam Release & Emergency Revocation (`/api/releases`)
+- `POST /api/releases/exams/{examId}` (`exam:release`): Verify `APPROVED` state + HMAC integrity tag, then schedule/open exam releases for target `groupIds` (`startTime`, `endTime`).
+- `GET /api/releases/exams/{examId}`: List all releases and revocation metadata for an exam.
+- `POST /api/releases/{releaseId}/revoke` (`exam:revoke`): Revoke a single release with mandatory `reason` (`>= 5` chars) and cancel active `DOING` attempts.
+- `POST /api/releases/exams/{examId}/revoke` (`exam:revoke`): Emergency-revoke all active/scheduled releases (or `APPROVED` version) for an exam.
+
+### 18.5 Live Proctoring & Direct Student Alerts (REST + WebSocket/STOMP)
+- `POST /api/exams/{examId}/proctoring-events`: Log standardized `SecurityEventType` (`APP_BACKGROUND`, `APP_FOREGROUND`, `SCREENSHOT_ATTEMPT`, `CONNECTION_LOST`, `CONNECTION_RESTORED`, `SPLIT_SCREEN_DETECTED`), recompute `cheatRiskScore` (`0–100`) and `riskLevel` (`LOW`/`MEDIUM`/`HIGH`/`CRITICAL`), and broadcast realtime frames.
+- `GET /api/exams/{examId}/proctoring-events/summary`: Per-student aggregated `cheatRiskScore`, `violationCount`, `riskLevel`, and active alert status (restricted to exam owner, Admin, or Approver).
+- `POST /api/exams/{examId}/proctoring-events/students/{studentId}/alert`: Send direct proctor alert (`message`, `severity`) to a student (`AuditLog: PROCTOR_ALERT_SENT`).
+- `GET /api/exams/{examId}/proctoring-events/my-alerts`: Student-scoped alert polling fallback.
+- **WebSocket/STOMP Endpoint**: `ws(s)://<host>/ws-proctoring` (authenticated with JWT `Authorization: Bearer <token>` on HTTP handshake and/or STOMP `CONNECT`).
+  - **Teacher/Proctor Subscription**: `/topic/exam/{examId}/monitor` and `/topic/exam/{releaseId}/monitor`
+  - **Student Alert Subscription**: `/queue/student/{studentId}/alerts`
+
+This document summarizes the complete API and realtime security surface of the project.
