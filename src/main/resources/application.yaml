@@ -42,14 +42,14 @@ app:
       api-key: ${GEMINI_API_KEY:}
       model: ${GEMINI_MODEL:gemini-3.5-flash-lite}
   security:
-    seed-test-users: ${SEED_TEST_USERS:true}
-    default-admin-password: ${DEFAULT_ADMIN_PASSWORD:admin123}
-    default-teacher-password: ${DEFAULT_TEACHER_PASSWORD:teacher123}
-    default-approver-password: ${DEFAULT_APPROVER_PASSWORD:approver123}
-    default-student-password: ${DEFAULT_STUDENT_PASSWORD:student123}
+    seed-test-users: ${SEED_TEST_USERS:false}
+    default-admin-password: ${DEFAULT_ADMIN_PASSWORD:}
+    default-teacher-password: ${DEFAULT_TEACHER_PASSWORD:}
+    default-approver-password: ${DEFAULT_APPROVER_PASSWORD:}
+    default-student-password: ${DEFAULT_STUDENT_PASSWORD:}
     encryption:
-      exam-key: ${EXAM_ENCRYPTION_KEY:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef}
+      exam-key: ${EXAM_ENCRYPTION_KEY:}
     integrity:
-      hmac-key: ${INTEGRITY_SECRET_KEY:fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210}
+      hmac-key: ${INTEGRITY_SECRET_KEY:}
     rate-limit:
       login-per-minute: ${APP_RATE_LIMIT_LOGIN:20}

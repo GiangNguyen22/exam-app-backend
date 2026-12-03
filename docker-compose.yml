@@ -6,10 +6,15 @@ services:
     environment:
       MYSQL_ROOT_PASSWORD: "${MYSQL_ROOT_PASSWORD:?Error: MYSQL_ROOT_PASSWORD must be configured in .env}"
       MYSQL_DATABASE: ${MYSQL_DATABASE:-school_exam_db}
+      MYSQL_APP_USER: ${MYSQL_APP_USER:-exam_app}
+      MYSQL_APP_PASSWORD: "${MYSQL_APP_PASSWORD:?Error: MYSQL_APP_PASSWORD must be configured in .env}"
+      MYSQL_REPORT_PASSWORD: ${MYSQL_REPORT_PASSWORD:-}
+      MYSQL_DEPLOY_PASSWORD: ${MYSQL_DEPLOY_PASSWORD:-}
     ports:
       - "3306:3306"
     volumes:
       - mysql_data:/var/lib/mysql
+      - ./docker/mysql/01-init-users.sh:/docker-entrypoint-initdb.d/01-init-users.sh:ro
     healthcheck:
       test: ["CMD-SHELL", "mysqladmin ping -h localhost -uroot -p$$MYSQL_ROOT_PASSWORD --silent"]
       timeout: 10s
@@ -25,11 +30,15 @@ services:
     ports:
       - "8080:8080"
     environment:
+      SPRING_PROFILES_ACTIVE: ${SPRING_PROFILES_ACTIVE:-prod}
       SPRING_DATASOURCE_URL: ${SPRING_DATASOURCE_URL:-jdbc:mysql://mysql:3306/school_exam_db?useSSL=false&allowPublicKeyRetrieval=true&serverTimezone=Asia/Ho_Chi_Minh}
-      SPRING_DATASOURCE_USERNAME: ${SPRING_DATASOURCE_USERNAME:-root}
+      SPRING_DATASOURCE_USERNAME: ${SPRING_DATASOURCE_USERNAME:-exam_app}
       SPRING_DATASOURCE_PASSWORD: "${SPRING_DATASOURCE_PASSWORD:?Error: SPRING_DATASOURCE_PASSWORD must be configured in .env}"
       JWT_SECRET: "${JWT_SECRET:?Error: JWT_SECRET must be configured in .env}"
-      JWT_EXPIRATION_MS: ${JWT_EXPIRATION_MS:-3600000}
+      JWT_EXPIRATION_MS: ${JWT_EXPIRATION_MS:-900000}
+      EXAM_ENCRYPTION_KEY: "${EXAM_ENCRYPTION_KEY:?Error: EXAM_ENCRYPTION_KEY must be configured in .env}"
+      INTEGRITY_SECRET_KEY: "${INTEGRITY_SECRET_KEY:?Error: INTEGRITY_SECRET_KEY must be configured in .env}"
+      SEED_TEST_USERS: ${SEED_TEST_USERS:-false}
       SERVER_ADDRESS: 0.0.0.0
       GEMINI_API_KEY: ${GEMINI_API_KEY:-}
       GEMINI_MODEL: ${GEMINI_MODEL:-gemini-3.5-flash-lite}

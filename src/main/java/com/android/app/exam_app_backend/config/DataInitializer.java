@@ -32,19 +32,19 @@ public class DataInitializer {
     @org.springframework.beans.factory.annotation.Value("${spring.profiles.active:dev}")
     private String activeProfile;
 
-    @org.springframework.beans.factory.annotation.Value("${app.security.seed-test-users:true}")
+    @org.springframework.beans.factory.annotation.Value("${app.security.seed-test-users:false}")
     private boolean seedTestUsers;
 
-    @org.springframework.beans.factory.annotation.Value("${app.security.default-admin-password:admin123}")
+    @org.springframework.beans.factory.annotation.Value("${app.security.default-admin-password:}")
     private String defaultAdminPassword;
 
-    @org.springframework.beans.factory.annotation.Value("${app.security.default-teacher-password:teacher123}")
+    @org.springframework.beans.factory.annotation.Value("${app.security.default-teacher-password:}")
     private String defaultTeacherPassword;
 
-    @org.springframework.beans.factory.annotation.Value("${app.security.default-student-password:student123}")
+    @org.springframework.beans.factory.annotation.Value("${app.security.default-student-password:}")
     private String defaultStudentPassword;
 
-    @org.springframework.beans.factory.annotation.Value("${app.security.default-approver-password:approver123}")
+    @org.springframework.beans.factory.annotation.Value("${app.security.default-approver-password:}")
     private String defaultApproverPassword;
 
     private boolean isTestDataSeedingAllowed() {
@@ -146,15 +146,14 @@ public class DataInitializer {
             roleRepository.save(studentRole);
 
             if (isTestDataSeedingAllowed()) {
-                User admin = upsertUser(userRepository, passwordEncoder, "admin", defaultAdminPassword, "Administrator", "admin@example.com");
-                User teacher = upsertUser(userRepository, passwordEncoder, "teacher1", defaultTeacherPassword, "Teacher One", "teacher1@example.com");
-                User approver = upsertUser(userRepository, passwordEncoder, "approver1", defaultApproverPassword, "Approver One", "approver1@example.com");
-                User student = upsertUser(userRepository, passwordEncoder, "student1", defaultStudentPassword, "Student One", "student1@example.com");
-
-                assignRoleIfMissing(userRoleRepository, admin, adminRole);
-                assignRoleIfMissing(userRoleRepository, teacher, teacherRole);
-                assignRoleIfMissing(userRoleRepository, approver, approverRole);
-                assignRoleIfMissing(userRoleRepository, student, studentRole);
+                seedUserWithRoleIfConfigured(userRepository, userRoleRepository, passwordEncoder,
+                        "admin", defaultAdminPassword, "Administrator", "admin@example.com", adminRole);
+                seedUserWithRoleIfConfigured(userRepository, userRoleRepository, passwordEncoder,
+                        "teacher1", defaultTeacherPassword, "Teacher One", "teacher1@example.com", teacherRole);
+                seedUserWithRoleIfConfigured(userRepository, userRoleRepository, passwordEncoder,
+                        "approver1", defaultApproverPassword, "Approver One", "approver1@example.com", approverRole);
+                seedUserWithRoleIfConfigured(userRepository, userRoleRepository, passwordEncoder,
+                        "student1", defaultStudentPassword, "Student One", "student1@example.com", studentRole);
             }
 
             if (subjectRepository.count() == 0) {
@@ -200,6 +199,21 @@ public class DataInitializer {
             user.setEmail(email);
             return userRepository.save(user);
         });
+    }
+
+    private void seedUserWithRoleIfConfigured(UserRepository userRepository,
+                                              UserRoleRepository userRoleRepository,
+                                              PasswordEncoder passwordEncoder,
+                                              String username,
+                                              String rawPassword,
+                                              String fullName,
+                                              String email,
+                                              Role role) {
+        if (rawPassword == null || rawPassword.trim().isEmpty()) {
+            return;
+        }
+        User user = upsertUser(userRepository, passwordEncoder, username, rawPassword, fullName, email);
+        assignRoleIfMissing(userRoleRepository, user, role);
     }
 
     private void assignRoleIfMissing(UserRoleRepository userRoleRepository, User user, Role role) {

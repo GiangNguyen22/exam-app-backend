@@ -32,4 +32,12 @@ build/
 ### VS Code ###
 .vscode/
 .env
+.env.*
+!.env.example
+*.jks
+*.keystore
+*.p12
+*backup*.sql
+PLAN_TRIEN_KHAI_DE_THI_AN_TOAN.md
+Ke_hoach_trien_khai_De_thi_an_toan.md
 uploads/

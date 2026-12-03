@@ -17,6 +17,11 @@ jwt:
 
 app:
   security:
+    seed-test-users: true
+    default-admin-password: ${TEST_ADMIN_PASSWORD:admin123}
+    default-teacher-password: ${TEST_TEACHER_PASSWORD:teacher123}
+    default-approver-password: ${TEST_APPROVER_PASSWORD:approver123}
+    default-student-password: ${TEST_STUDENT_PASSWORD:student123}
     encryption:
       exam-key: "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
     integrity:

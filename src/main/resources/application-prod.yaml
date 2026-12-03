@@ -1,0 +1,25 @@
+spring:
+  jpa:
+    hibernate:
+      ddl-auto: validate
+    show-sql: false
+  datasource:
+    password: ${SPRING_DATASOURCE_PASSWORD}
+
+server:
+  address: ${SERVER_ADDRESS:0.0.0.0}
+
+jwt:
+  secret: ${JWT_SECRET}
+  expiration-ms: ${JWT_EXPIRATION_MS:900000}
+
+app:
+  ai:
+    gemini:
+      api-key: ${GEMINI_API_KEY:}
+  security:
+    seed-test-users: false
+    encryption:
+      exam-key: ${EXAM_ENCRYPTION_KEY}
+    integrity:
+      hmac-key: ${INTEGRITY_SECRET_KEY}
