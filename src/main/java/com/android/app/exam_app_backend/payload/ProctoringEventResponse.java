@@ -16,4 +16,6 @@ public class ProctoringEventResponse {
     private String eventType;
     private String details;
     private LocalDateTime createdAt;
+    private Integer cheatRiskScore;
+    private String riskLevel;
 }

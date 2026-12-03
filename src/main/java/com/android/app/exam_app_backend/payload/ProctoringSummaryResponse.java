@@ -21,5 +21,8 @@ public class ProctoringSummaryResponse {
         private String latestEventAt;
         private Boolean hasAlert;
         private String alertLabel;
+        private Integer cheatRiskScore;
+        private Long violationCount;
+        private String riskLevel;
     }
 }

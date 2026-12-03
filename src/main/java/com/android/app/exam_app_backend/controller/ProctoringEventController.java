@@ -1,8 +1,11 @@
 package com.android.app.exam_app_backend.controller;
 
+import com.android.app.exam_app_backend.common.constants.AppConstants;
 import com.android.app.exam_app_backend.common.dto.ApiResponse;
 import com.android.app.exam_app_backend.entity.User;
 import com.android.app.exam_app_backend.exception.ResourceNotFoundException;
+import com.android.app.exam_app_backend.payload.ProctorAlertRequest;
+import com.android.app.exam_app_backend.payload.ProctorAlertResponse;
 import com.android.app.exam_app_backend.payload.ProctoringEventRequest;
 import com.android.app.exam_app_backend.payload.ProctoringEventResponse;
 import com.android.app.exam_app_backend.payload.ProctoringSummaryResponse;
@@ -15,6 +18,7 @@ import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.Authentication;
 import org.springframework.web.bind.annotation.*;
 
+import javax.validation.Valid;
 import java.util.List;
 
 @RestController
@@ -77,6 +81,38 @@ public class ProctoringEventController {
                 .code(HttpStatus.OK.value())
                 .message("Summary retrieved")
                 .data(service.getSummary(examId, authentication))
+                .build());
+    }
+
+    @RequireAnyPermission({
+            PermissionConstants.EXAM_VIEW_RESULTS,
+            PermissionConstants.EXAM_CREATE,
+            PermissionConstants.EXAM_REVIEW,
+            PermissionConstants.EXAM_APPROVE
+    })
+    @PostMapping("/students/{studentId}/alert")
+    public ResponseEntity<ApiResponse<ProctorAlertResponse>> sendAlertToStudent(
+            @PathVariable Long examId,
+            @PathVariable Long studentId,
+            @Valid @RequestBody ProctorAlertRequest request,
+            Authentication authentication) {
+        return ResponseEntity.ok(ApiResponse.<ProctorAlertResponse>builder()
+                .success(true)
+                .code(HttpStatus.OK.value())
+                .message(AppConstants.MSG_PROCTOR_ALERT_SENT)
+                .data(service.sendAlertToStudent(examId, studentId, request.getMessage(), request.getSeverity(), authentication))
+                .build());
+    }
+
+    @GetMapping("/my-alerts")
+    public ResponseEntity<ApiResponse<List<ProctorAlertResponse>>> getMyAlerts(
+            @PathVariable Long examId,
+            Authentication authentication) {
+        return ResponseEntity.ok(ApiResponse.<List<ProctorAlertResponse>>builder()
+                .success(true)
+                .code(HttpStatus.OK.value())
+                .message(AppConstants.MSG_PROCTOR_ALERTS_RETRIEVED)
+                .data(service.getMyAlerts(examId, authentication))
                 .build());
     }
 }

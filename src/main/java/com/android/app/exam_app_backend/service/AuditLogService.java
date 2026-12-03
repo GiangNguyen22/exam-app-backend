@@ -29,6 +29,7 @@ public class AuditLogService {
     public static final String ACTION_INTEGRITY_VERIFIED = "INTEGRITY_VERIFIED";
     public static final String ACTION_UNAUTHORIZED_ACCESS = "UNAUTHORIZED_ACCESS";
     public static final String ACTION_MAKER_CHECKER_VIOLATION = "MAKER_CHECKER_VIOLATION";
+    public static final String ACTION_PROCTOR_ALERT_SENT = "PROCTOR_ALERT_SENT";
 
     private static final int MAX_REASON_LENGTH = 1000;
     private static final Pattern BEARER_PATTERN = Pattern.compile("(?i)Bearer\\s+[A-Za-z0-9\\-._~+/]+=*");

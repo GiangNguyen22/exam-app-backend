@@ -52,6 +52,8 @@ public final class AppConstants {
     public static final String MSG_EXAM_RELEASED = "Exam released";
     public static final String MSG_EXAM_REVOKED = "Exam revoked";
     public static final String MSG_EXAM_RELEASES_RETRIEVED = "Exam releases retrieved";
+    public static final String MSG_PROCTOR_ALERT_SENT = "Proctor alert sent";
+    public static final String MSG_PROCTOR_ALERTS_RETRIEVED = "Proctor alerts retrieved";
     public static final String MSG_AUDIT_LOGS_RETRIEVED = "Audit logs retrieved";
     public static final String MSG_LOGIN_SUCCESS = "Login successfully";
 
