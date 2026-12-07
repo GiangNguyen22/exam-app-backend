@@ -27,6 +27,9 @@ Mỗi lần thay đổi cấu trúc DB, lập trình viên/AI cần ghi một m�
 | `v1.2.1` | 2026-11-24 | Team | Áp dụng mã hóa trường dữ liệu CSDL (AES-256-GCM) cho `Question` và `Answer`. | **Đã áp dụng** |
 | `v1.3.0` | 2026-11-25 | Team | Bổ sung bảng `exam_approvals` (Maker-Checker CHECK constraint), role `APPROVER` & 6 permissions mới (`exam:submitReview`, `exam:review`, `exam:approve`, `exam:reject`, `exam:release`, `exam:revoke`). | **Đã áp dụng** |
 | `v1.4.0` | 2026-12-02 | Team | Bổ sung bảng `exam_releases` (phát hành theo lớp, khung giờ và thu hồi khẩn cấp). | **Đã áp dụng** |
+| `v1.5.0` | 2026-12-07 | Team | Bổ sung cột `bound_device_id` vào bảng `exam_results` phục vụ Device Binding (`TASK-T16`). | **Đã áp dụng** |
+| `v1.6.0` | 2026-12-07 | Team | Bổ sung cột `mfa_enabled` và `mfa_secret` (mã hóa AES-256-GCM) vào bảng `users` phục vụ TOTP 2FA (`TASK-T14`). | **Đã áp dụng** |
+| `v1.7.0` | 2026-12-07 | Team | Bổ sung cột `description` (TEXT, NULL) vào bảng `audit_logs` để lưu mô tả tiếng Việt của nhật ký audit (`TASK-T17`). | **Chờ áp dụng** |
 
 ---
 
@@ -197,3 +200,61 @@ DROP TABLE IF EXISTS `exam_releases`;
 * **Entities JPA liên quan**:
   * Tạo mới: `com.android.app.exam_app_backend.entity.ExamRelease`, `com.android.app.exam_app_backend.entity.enums.ReleaseStatus`
   * Sửa: `com.android.app.exam_app_backend.service.ExamService` (chuyển luồng học sinh sang đối chiếu `ExamRelease`)
+
+### [v1.5.0] - Ràng buộc Thiết bị Phiên thi (Device Binding — TASK-T16)
+* **Ngày**: 2026-12-07
+* **Task liên quan**: `TASK-T16`
+* **Mục đích**:
+  * Lưu `bound_device_id` gắn với mỗi lượt làm bài thi `DOING` trong `exam_results` để chặn hành vi đăng nhập/nộp bài hộ từ thiết bị thứ 2.
+* **SQL DDL**:
+```sql
+ALTER TABLE `exam_results`
+    ADD COLUMN `bound_device_id` VARCHAR(128) NULL AFTER `attempt_number`,
+    ADD INDEX `idx_exam_results_bound_device_id` (`bound_device_id`);
+```
+* **Rollback SQL**:
+```sql
+ALTER TABLE `exam_results`
+    DROP INDEX `idx_exam_results_bound_device_id`,
+    DROP COLUMN `bound_device_id`;
+```
+* **Entities JPA liên quan**:
+  * Sửa: `com.android.app.exam_app_backend.entity.ExamResult`
+
+### [v1.6.0] - Xác thực Đa yếu tố MFA / TOTP 2FA (TASK-T14)
+* **Ngày**: 2026-12-07
+* **Task liên quan**: `TASK-T14`
+* **Mục đích**:
+  * Lưu trạng thái bật 2FA (`mfa_enabled`) và khóa bí mật TOTP Base32 đã mã hóa AES-256-GCM (`mfa_secret`) cho hai vai trò đặc quyền `ADMIN` và `APPROVER`.
+* **SQL DDL**:
+```sql
+ALTER TABLE `users`
+    ADD COLUMN `mfa_enabled` BOOLEAN NOT NULL DEFAULT FALSE AFTER `locked_until`,
+    ADD COLUMN `mfa_secret` TEXT NULL AFTER `mfa_enabled`;
+```
+* **Rollback SQL**:
+```sql
+ALTER TABLE `users`
+    DROP COLUMN `mfa_secret`,
+    DROP COLUMN `mfa_enabled`;
+```
+* **Entities JPA liên quan**:
+  * Sửa: `com.android.app.exam_app_backend.entity.User`
+### [v1.7.0] - Mô tả nhật ký audit (TASK-T17)
+* **Ngày**: 2026-12-07
+* **Task liên quan**: `TASK-T17`
+* **Mục đích**:
+  * Lưu câu mô tả tiếng Việt do server sinh cho mỗi bản ghi audit (ví dụ: Phê duyệt đề thi "X" (v2)). Bản ghi cũ giữ `description = NULL` (bảng bất biến, không backfill).
+* **SQL DDL**:
+```sql
+ALTER TABLE `audit_logs`
+    ADD COLUMN `description` TEXT NULL AFTER `reason`;
+```
+* **Rollback SQL**:
+```sql
+ALTER TABLE `audit_logs`
+    DROP COLUMN `description`;
+```
+* **Entities JPA liên quan**:
+  * Sửa: `com.android.app.exam_app_backend.entity.AuditLog`
+* **Lưu ý triển khai**: Prod chạy `ddl-auto: validate` nên PHẢI chạy DDL trước khi deploy backend mới.

@@ -48,6 +48,9 @@ Mỗi bản ghi thay đổi cần bao gồm các thông tin:
 | `TASK-T11`| Bộ kiểm thử bảo mật tự động (Maker-Checker, HMAC, Auth, IDOR, WS) | Backend & Android | 2026-12-03 | **Hoàn thành** |
 | `TASK-T12`| Đồng bộ tài liệu kỹ thuật API, Kiến trúc hệ thống & Threat Model | Backend & Android | 2026-12-03 | **Hoàn thành** |
 | `TASK-T13`| Rà soát Hardcode Secrets, Docker PoLP & Production Fail-Fast | Backend & Android | 2026-12-03 | **Hoàn thành** |
+| `TASK-T15`| Redis Distributed Rate Limit, Access Token Denylist (JTI) & Single Active Session (`STUDENT`) | Backend | 2026-12-07 | **Hoàn thành** |
+| `TASK-T16`| Device Binding (`X-Device-Id`) & Android Lock Task / Kiosk Mode | Backend & Android | 2026-12-07 | **Hoàn thành** |
+| `TASK-T14`| Xác thực đa yếu tố MFA / TOTP 2FA (Google Authenticator) cho `ADMIN` & `APPROVER` | Backend & Android | 2026-12-07 | **Hoàn thành** |
 
 ---
 
@@ -344,3 +347,92 @@ Mỗi bản ghi thay đổi cần bao gồm các thông tin:
 
 #### 3. Kiểm thử & Đảm bảo chất lượng:
 - `ProctoringRealtimeAndSecurityTest` (STOMP WebSocket + Risk Score 85 CRITICAL + Direct Alert + 403 RBAC) & `ProdFailFastSecurityTest` (Test B5): PASS 100%.
+
+---
+
+### [TASK-T15] Phase 7: Redis Distributed Rate Limit, Access Token Denylist (JTI) & Single Active Session (`STUDENT`)
+* **Ngày thực hiện**: 2026-12-07
+* **Phạm vi tác động**: Backend & Docker
+
+#### 1. Mô tả chi tiết chức năng:
+- **Hạ tầng Redis & Production Fail-Fast**:
+  - Bổ sung `spring-boot-starter-data-redis` vào `pom.xml` và service `redis:7-alpine` (`--requirepass`, healthcheck, volume `redis_data`) vào `docker-compose.yml`.
+  - Cập nhật `ProdSecurityEnvironmentValidator` để fail-fast trên profile `prod` khi `app.security.redis.enabled=true` mà `REDIS_PASSWORD` bị thiếu hoặc còn placeholder.
+- **Tầng `SecurityStateStore` (`RedisSecurityStateStore` & `InMemorySecurityStateStore`)**:
+  - Chuyển `RateLimiterFilter` và `TokenRevocationService` sang dùng `SecurityStateStore` (3 nhóm key có TTL tự hết hạn: `exam:ratelimit:auth:*`, `exam:denylist:jwt:*`, `exam:session:active:*`).
+  - Gắn `jti` (`UUID`) cho mọi Access Token trong `JwtTokenProvider`; chỉ lưu `jti` (hoặc `SHA-256` fallback), tuyệt đối không lưu raw JWT plaintext trong Redis/RAM.
+- **Single Active Session (áp dụng riêng cho `STUDENT`) & Thu hồi Tức thì**:
+  - Khi `STUDENT` đăng nhập trên thiết bị mới: tự động thu hồi toàn bộ Refresh Token cũ trong DB và đưa `jti` Access Token cũ vào Denylist ngay lập tức, kèm ghi Audit Log `SESSION_DISPLACED`.
+  - `TEACHER`, `APPROVER`, `ADMIN` vẫn hỗ trợ đăng nhập đa thiết bị bình thường.
+  - Khi Admin khóa tài khoản (`PUT /api/users/{id}/lock`) hoặc phát hiện Refresh Token Reuse Detection: lập tức thu hồi cả Refresh Token và Access Token đang hoạt động.
+
+#### 2. Danh sách file thay đổi:
+- **Tạo mới**: `SecurityStateStore.java`, `RedisSecurityStateStore.java`, `InMemorySecurityStateStore.java`, `RedisSecurityStateAndSingleSessionTest.java`.
+- **Chỉnh sửa**: `pom.xml`, `docker-compose.yml`, `.env.example`, `application.yaml`, `application-prod.yaml`, `src/test/resources/application.yaml`, `ProdSecurityEnvironmentValidator.java`, `JwtTokenProvider.java`, `RateLimiterFilter.java`, `TokenRevocationService.java`, `AuditLogService.java`, `AuthService.java`, `RefreshTokenService.java`, `UserService.java`, `ProdFailFastSecurityTest.java`, `FEATURE_CHANGELOG.md`.
+
+#### 3. Kiểm thử & Đảm bảo chất lượng:
+- `.\mvnw.cmd test`: **67/67 tests PASS** (0 failures, 0 errors, 0 skipped), bao gồm đầy đủ kịch bản Test **B7** (`STUDENT` đăng nhập máy 2 cắt ngay token máy 1, `TEACHER` đa thiết bị, Logout cắt token theo JTI, Admin lock user cắt token tức thì, unit test `RedisSecurityStateStore` và fail-fast `REDIS_PASSWORD` trên `prod`).
+
+---
+
+### [TASK-T16] Phase 7: Device Binding (`X-Device-Id`) & Android Lock Task / Kiosk Mode
+* **Ngày thực hiện**: 2026-12-07
+* **Phạm vi tác động**: Backend & Android
+
+#### 1. Mô tả chi tiết chức năng:
+- **Backend Device Binding**:
+  - Thêm cột `bound_device_id` (`VARCHAR(128)`) vào `ExamResult` (`v1.5.0`).
+  - Đọc header `X-Device-Id` (tối thiểu 16 ký tự) trên `/api/exams/{examId}/questions`, `/api/exams/{examId}/submit`, và `/api/exams/{examId}/proctoring-events`: lượt thi `DOING` đầu tiên sẽ khóa cứng vào `boundDeviceId`; mọi yêu cầu tiếp theo từ thiết bị khác hoặc thiếu header đều bị chặn `403 Forbidden`, ghi AuditLog `DEVICE_MISMATCH_DETECTED` và tự động bắn cảnh báo realtime lên phòng giám sát WebSocket (`RISK_SCORE = 60`).
+  - Bổ sung `DEVICE_MISMATCH_DETECTED` và `KIOSK_EXITED` vào `SecurityEventType` trên cả 2 đầu.
+- **Android Device Identity & Kiosk Mode**:
+  - Tạo `DeviceIdentityProvider.kt` sinh UUID ổn định lưu mã hóa AES-256-GCM + AAD trong `device_identity_prefs` (giữ nguyên qua các lần đăng xuất), tự động gắn header `X-Device-Id` qua OkHttp Interceptor trong `ApiClient.kt`.
+  - Tạo `KioskModeManager.kt` kích hoạt `startLockTask()` (Lock Task / Screen Pinning) trên `ExamTakingScreen`, phát hiện thoát khóa màn hình sớm (`KIOSK_EXITED`) và nhả khóa khi nộp bài hoặc thoát hẳn.
+
+#### 2. Kiểm thử:
+- Backend: `.\mvnw.cmd test` — **68/68 tests PASS** (`ExamDeviceBindingSecurityTest` Test **A3** PASS).
+- Android: `.\gradlew.bat testDebugUnitTest assembleDebug` — **18/18 unit tests PASS**, build APK Debug thành công.
+
+---
+
+### [TASK-T14] Phase 7: Xác thực Đa yếu tố MFA / TOTP 2FA cho `ADMIN` & `APPROVER`
+* **Ngày thực hiện**: 2026-12-07
+* **Phạm vi tác động**: Backend & Android
+
+#### 1. Mô tả chi tiết chức năng:
+- **Backend (`TotpService`, `MfaController`, `AuthService`, `ExamApprovalService`)**:
+  - Bổ sung `mfa_enabled` và `mfa_secret` (mã hóa **AES-256-GCM** qua `AesGcmAttributeConverter`) vào bảng `users` (`v1.6.0`).
+  - Triển khai chuẩn RFC 6238 TOTP (`HmacSHA1`, 6 chữ số, cửa sổ ±1 step 30s) kèm chống replay OTP trong cùng time-step qua `SecurityStateStore`.
+  - Endpoints: `POST /api/auth/mfa/setup`, `confirm`, `disable` (chỉ `ADMIN` & `APPROVER`) và `POST /api/auth/mfa/verify-login` (áp dụng Rate Limit + khóa brute-force 5 lần).
+  - `JwtTokenProvider` phát hành `mfaChallengeToken` sống 5 phút (`purpose=MFA_CHALLENGE`) không thể dùng thay Bearer Access Token.
+  - Khi `APPROVER` đã bật 2FA bấm Phê duyệt đề thi (`POST /api/approvals/exams/{id}/approve`), hệ thống bắt buộc xác thực mã OTP 6 số hợp lệ.
+- **Android**:
+  - `AuthScreens.kt` & `AuthViewModel.kt`: Hỗ trợ bước nhập mã OTP 6 số khi đăng nhập trả về `mfaRequired=true`.
+  - `ProfileScreen.kt` & `ProfileViewModel.kt`: Hiển thị thẻ **Bảo mật 2 lớp (TOTP 2FA)** cho `ADMIN`/`APPROVER` để thiết lập, kích hoạt hoặc tắt 2FA.
+  - `ApproverScreens.kt` & `ApproverViewModel.kt`: Bổ sung trường nhập mã OTP 6 số trong hộp thoại xác nhận Phê duyệt đề thi.
+
+#### 2. Kiểm thử:
+- Backend: `.\mvnw.cmd test` — **70/70 tests PASS** (`MfaTotpSecurityTest` Test **B6** PASS).
+- Android: `.\gradlew.bat testDebugUnitTest assembleDebug` — **18/18 unit tests PASS**, build APK Debug thành công.
+
+---
+
+### [TASK-T17] Cải tiến Audit Log: Mô tả tiếng Việt (`description`), `meta` JSON và Bộ lọc Admin UI
+* **Ngày thực hiện**: 2026-12-07
+* **Phạm vi tác động**: Backend & Android
+
+#### 1. Mô tả chi tiết chức năng:
+- **Database (`v1.7.0`)**:
+  - Bổ sung cột `description` (`TEXT NULL`) vào bảng `audit_logs` (`dbChangeLog.sql`, `DB_CHANGELOG.md`, `database_schema.sql`). Bản ghi cũ giữ `description = NULL` (bảng bất biến, không backfill).
+  - **Lưu ý triển khai**: Production chạy `ddl-auto: validate` nên bắt buộc chạy DDL `v1.7.0` trước khi deploy backend mới.
+- **Backend (`AuditLog`, `AuditMessages`, `AuditLogService`, `AuditLogResponse`, `PermissionEvaluatorService`, các service nghiệp vụ)**:
+  - Thêm `AuditMessages` tập trung mẫu câu mô tả tiếng Việt và helper tạo `meta`.
+  - Mở rộng `AuditLogService` (giữ nguyên các overload cũ để tương thích ngược): nhận `description` và `Map<String, Object> meta`, sanitize cả `description` lẫn giá trị chuỗi trong `meta` (che `Bearer`, `password`/`secret`/`token`/`key`, `ENC:`), trả thêm `description` và `meta` (`JsonNode`) trong `AuditLogResponse`.
+  - Cập nhật đồng bộ các điểm ghi log tại `ExamApprovalService`, `ExamReleaseService`, `ExamService`, `ExamIntegrityService`, `ProctoringEventService`, `AuthService`, `QuestionService`, `QuestionExcelImportService`, và `PermissionEvaluatorService`.
+- **Android**:
+  - `AuthModels.kt`, `AuthApi.kt`, `ApiClient.kt`: Thêm field tùy chọn `description`, `meta` vào `AuditLogResponse` và query param tùy chọn `action`, `resourceType` cho `GET /api/audit-logs` (chỉ mở rộng, tương thích ngược).
+  - `AuditLogFormatter.kt`: Định dạng mô tả chính (ưu tiên `description`, fallback nhãn tiếng Việt theo `action` cho log cũ), nhãn đối tượng (`Đề thi #15`, ...), nhãn kết quả (`Cho phép`/`Từ chối`/`Lỗi`), và danh sách bộ lọc.
+  - `AdminComponents.kt`, `AdminScreens.kt`, `AdminViewModels.kt`: Nâng cấp `AuditLogCard` (badge màu `allow`/`deny`/`error`, mô tả, người thực hiện + đối tượng, lý do/chi tiết) và thêm hàng `FilterChip` lọc theo đối tượng và hành động.
+
+#### 2. Kiểm thử:
+- Backend: `.\mvnw.cmd test` — **74/74 tests PASS** (`AuditLogServiceTest`: 4/4 PASS).
+- Android: `.\gradlew.bat testDebugUnitTest assembleDebug` — **23/23 unit tests PASS** (`AuditLogFormatterTest`: 5/5 PASS), build APK Debug thành công.
