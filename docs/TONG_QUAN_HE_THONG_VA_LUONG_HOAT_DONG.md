@@ -86,7 +86,7 @@ Hệ thống có **4 Actor chính** (được khởi tạo tại `DataInitialize
 - **UC-05**: Tạo, cập nhật, khóa/mở khóa tài khoản người dùng; tự sinh mã sinh viên / mã giảng viên.
 - **UC-06**: Gán vai trò (`ADMIN`, `TEACHER`, `APPROVER`, `STUDENT`) cho người dùng và cấu hình động Permission cho từng Role (`/api/rbac/**`).
 - **UC-07**: Quản lý danh mục Môn học (`Subject`), Chủ đề (`Topic`) và Nhóm/Lớp học sinh (`StudentGroup`).
-- **UC-08**: Tra cứu và lọc Nhật ký kiểm toán bất biến (`/api/audit-logs`).
+- **UC-08**: Tra cứu, lọc và xuất file **Excel (`.xlsx`) / PDF** Nhật ký kiểm toán bất biến (`/api/audit-logs`, `/api/audit-logs/export/excel|pdf`).
 
 ### 4.3. Actor: `TEACHER`
 - **UC-09**: Tạo, sửa, xóa câu hỏi; đính kèm hình ảnh an toàn (kiểm tra Magic Bytes, đổi tên UUID); Import hàng loạt từ file Excel.
@@ -95,7 +95,7 @@ Hệ thống có **4 Actor chính** (được khởi tạo tại `DataInitialize
 - **UC-12**: Phát hành đề thi đã `APPROVED` cho 1 hoặc nhiều lớp kèm khung giờ mở/đóng (`ExamRelease`).
 - **UC-13**: Thu hồi khẩn cấp 1 ca thi hoặc toàn bộ đề thi kèm lý do bắt buộc (`REVOKED`).
 - **UC-14**: Giám sát phòng thi realtime qua WebSocket STOMP (xem `cheatRiskScore`, danh sách vi phạm) và gửi cảnh báo trực tiếp tới thí sinh.
-- **UC-15**: Xem kết quả, thống kê điểm thi và chi tiết bài làm của học sinh; sử dụng giải thích đáp án AI (Gemini).
+- **UC-15**: Xem kết quả, thống kê điểm thi, **xuất báo cáo PDF / Excel (`.xlsx`)** theo từng đề thi (`/api/results/exams/{id}/report/export/excel|pdf`, có Anti-IDOR) và sử dụng giải thích đáp án AI (Gemini).
 
 ### 4.4. Actor: `APPROVER`
 - **UC-16**: Xem danh sách các đề thi đang chờ duyệt (`SUBMITTED`, `IN_REVIEW`).

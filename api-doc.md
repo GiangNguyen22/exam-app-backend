@@ -637,4 +637,10 @@ All approval endpoints enforce the **Four-Eyes / Maker-Checker** rule (`approver
   - **Teacher/Proctor Subscription**: `/topic/exam/{examId}/monitor` and `/topic/exam/{releaseId}/monitor`
   - **Student Alert Subscription**: `/queue/student/{studentId}/alerts`
 
+### 18.6 Exam Report & Audit Log Export (PDF / Excel)
+- `GET /api/results/exams/{examId}/report/export/excel` (`exam:viewResults` + Anti-IDOR ownership check): Export exam result report to `.xlsx` (`application/vnd.openxmlformats-officedocument.spreadsheetml.sheet`, `Content-Disposition: attachment`, `X-Content-Type-Options: nosniff`, `AuditLog: EXPORT_EXAM_REPORT`).
+- `GET /api/results/exams/{examId}/report/export/pdf` (`exam:viewResults` + Anti-IDOR ownership check): Export exam result report to `.pdf` (`application/pdf`, `Content-Disposition: attachment`, `X-Content-Type-Options: nosniff`, `AuditLog: EXPORT_EXAM_REPORT`).
+- `GET /api/audit-logs/export/excel` (`audit:view`, optional `action`, `resourceType`, `resourceId`): Export filtered system audit logs to `.xlsx` (`AuditLog: EXPORT_AUDIT_LOG`).
+- `GET /api/audit-logs/export/pdf` (`audit:view`, optional `action`, `resourceType`, `resourceId`): Export filtered system audit logs to `.pdf` (`AuditLog: EXPORT_AUDIT_LOG`).
+
 This document summarizes the complete API and realtime security surface of the project.

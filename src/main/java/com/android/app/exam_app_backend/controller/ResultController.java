@@ -5,9 +5,14 @@ import com.android.app.exam_app_backend.payload.ExamReportResponse;
 import com.android.app.exam_app_backend.payload.ExamResultDetailResponse;
 import com.android.app.exam_app_backend.payload.ExamResultResponse;
 import com.android.app.exam_app_backend.payload.StudentExamResultResponse;
+import com.android.app.exam_app_backend.service.ReportExportService;
 import com.android.app.exam_app_backend.service.ResultService;
+import org.springframework.http.ContentDisposition;
+import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
+import org.springframework.http.MediaType;
 
+import java.nio.charset.StandardCharsets;
 import java.util.List;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.Authentication;
@@ -20,10 +25,15 @@ import org.springframework.web.bind.annotation.RestController;
 @RequestMapping("/api/results")
 public class ResultController {
 
-    private final ResultService resultService;
+    private static final MediaType MEDIA_TYPE_XLSX =
+            MediaType.parseMediaType("application/vnd.openxmlformats-officedocument.spreadsheetml.sheet");
 
-    public ResultController(ResultService resultService) {
+    private final ResultService resultService;
+    private final ReportExportService reportExportService;
+
+    public ResultController(ResultService resultService, ReportExportService reportExportService) {
         this.resultService = resultService;
+        this.reportExportService = reportExportService;
     }
 
     @GetMapping("/{examId}")
@@ -67,6 +77,26 @@ public class ResultController {
                 .message("Report retrieved")
                 .data(resultService.viewExamReport(examId))
                 .build());
+    }
+
+    @GetMapping("/exams/{examId}/report/export/excel")
+    public ResponseEntity<byte[]> exportExamReportExcel(@PathVariable Long examId) {
+        byte[] bytes = reportExportService.exportExamReportExcel(examId);
+        return buildAttachmentResponse(bytes, "exam-report-" + examId + ".xlsx", MEDIA_TYPE_XLSX);
+    }
+
+    @GetMapping("/exams/{examId}/report/export/pdf")
+    public ResponseEntity<byte[]> exportExamReportPdf(@PathVariable Long examId) {
+        byte[] bytes = reportExportService.exportExamReportPdf(examId);
+        return buildAttachmentResponse(bytes, "exam-report-" + examId + ".pdf", MediaType.APPLICATION_PDF);
+    }
+
+    private ResponseEntity<byte[]> buildAttachmentResponse(byte[] bytes, String filename, MediaType mediaType) {
+        HttpHeaders headers = new HttpHeaders();
+        headers.setContentType(mediaType);
+        headers.setContentDisposition(ContentDisposition.attachment().filename(filename, StandardCharsets.UTF_8).build());
+        headers.add("X-Content-Type-Options", "nosniff");
+        return ResponseEntity.ok().headers(headers).body(bytes);
     }
 
     @GetMapping("/results/exams/student/{studentId}")

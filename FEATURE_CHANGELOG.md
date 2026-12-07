@@ -51,6 +51,7 @@ Mỗi bản ghi thay đổi cần bao gồm các thông tin:
 | `TASK-T15`| Redis Distributed Rate Limit, Access Token Denylist (JTI) & Single Active Session (`STUDENT`) | Backend | 2026-12-07 | **Hoàn thành** |
 | `TASK-T16`| Device Binding (`X-Device-Id`) & Android Lock Task / Kiosk Mode | Backend & Android | 2026-12-07 | **Hoàn thành** |
 | `TASK-T14`| Xác thực đa yếu tố MFA / TOTP 2FA (Google Authenticator) cho `ADMIN` & `APPROVER` | Backend & Android | 2026-12-07 | **Hoàn thành** |
+| `TASK-T18`| Xuất báo cáo Kết quả thi & Nhật ký Audit ra file Excel (`.xlsx`) và PDF | Backend & Android | 2026-12-07 | **Hoàn thành** |
 
 ---
 
@@ -436,3 +437,25 @@ Mỗi bản ghi thay đổi cần bao gồm các thông tin:
 #### 2. Kiểm thử:
 - Backend: `.\mvnw.cmd test` — **74/74 tests PASS** (`AuditLogServiceTest`: 4/4 PASS).
 - Android: `.\gradlew.bat testDebugUnitTest assembleDebug` — **23/23 unit tests PASS** (`AuditLogFormatterTest`: 5/5 PASS), build APK Debug thành công.
+
+---
+
+### [TASK-T18] Xuất báo cáo Kết quả thi & Nhật ký Audit ra file Excel (`.xlsx`) và PDF
+* **Ngày thực hiện**: 2026-12-07
+* **Phạm vi tác động**: Backend & Android
+
+#### 1. Mô tả chi tiết chức năng:
+- **Backend (`ReportExportService`, `ResultController`, `AuditLogController`, `AuditLogService`)**:
+  - Thêm thư viện `com.github.librepdf:openpdf:1.3.39` vào `pom.xml`, kết hợp Apache POI `5.2.5` để xuất `.xlsx` và `.pdf` theo chuẩn `Content-Disposition: attachment` và `X-Content-Type-Options: nosniff`.
+  - Endpoints mới:
+    - `GET /api/results/exams/{examId}/report/export/excel` & `/export/pdf` (`@RequirePermission("exam:viewResults")` + kiểm tra Anti-IDOR chỉ cho phép `ADMIN` hoặc giảng viên tạo đề).
+    - `GET /api/audit-logs/export/excel` & `/export/pdf` (`@RequirePermission("audit:view")`, hỗ trợ lọc theo `action`, `resourceType`, `resourceId`).
+  - Ghi AuditLog (`EXPORT_EXAM_REPORT`, `EXPORT_AUDIT_LOG`) trong `@Transactional` và khử công thức độc hại (`=`, `+`, `-`, `@`) khi xuất bảng tính.
+- **Android (`AuthApi`, `ApiClient`, `LocalReportExporter`, `ReportExportBar`, `TeacherScreens`, `AdminScreens`)**:
+  - Bổ sung API tải luồng nhị phân (`@Streaming ResponseBody`) trên `Dispatchers.IO` và lưu tệp an toàn qua Android SAF (`ActivityResultContracts.CreateDocument`).
+  - Hỗ trợ fallback ngoại tuyến (`LocalReportExporter.kt`) tạo `.xlsx` (`ZipOutputStream`) và `.pdf` (`PdfDocument`) khi mất mạng (`IOException`).
+  - Nâng cấp `ReportDashboardScreen` (thêm thanh `FilterChip` chọn đề thi + 2 nút **Xuất Excel** / **Xuất PDF**) và `AdminAuditLogScreen` (2 nút **Xuất Excel** / **Xuất PDF** giữ nguyên bộ lọc đang chọn).
+
+#### 2. Kiểm thử:
+- Backend: `.\mvnw.cmd test` — **78/78 tests PASS** (`ReportExportSecurityTest`: 4/4 PASS — kiểm tra `.xlsx`/`.pdf` hợp lệ, Anti-IDOR 403, Student 403, Teacher export AuditLog 403).
+- Android: `.\gradlew.bat testDebugUnitTest assembleDebug` — **24/24 unit tests PASS**, `BUILD SUCCESSFUL`.

@@ -46,6 +46,8 @@ public class AuditLogService {
     public static final String ACTION_MFA_VERIFY_SUCCESS = "MFA_VERIFY_SUCCESS";
     public static final String ACTION_MFA_VERIFY_FAILED = "MFA_VERIFY_FAILED";
     public static final String ACTION_PROCTOR_ALERT_SENT = "PROCTOR_ALERT_SENT";
+    public static final String ACTION_EXPORT_EXAM_REPORT = "EXPORT_EXAM_REPORT";
+    public static final String ACTION_EXPORT_AUDIT_LOG = "EXPORT_AUDIT_LOG";
 
     private static final int MAX_REASON_LENGTH = 1000;
     private static final Pattern BEARER_PATTERN = Pattern.compile("(?i)Bearer\\s+[A-Za-z0-9\\-._~+/]+=*");
