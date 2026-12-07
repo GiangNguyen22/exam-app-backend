@@ -15,29 +15,21 @@ import javax.servlet.ServletException;
 import javax.servlet.http.HttpServletRequest;
 import javax.servlet.http.HttpServletResponse;
 import java.io.IOException;
-import java.util.Map;
-import java.util.concurrent.ConcurrentHashMap;
-import java.util.concurrent.atomic.AtomicInteger;
 
 @Component
 public class RateLimiterFilter extends OncePerRequestFilter {
 
     private static final Logger log = LoggerFactory.getLogger(RateLimiterFilter.class);
+    private static final long WINDOW_MS = 60_000L;
+
+    private final SecurityStateStore securityStateStore;
+    private final ObjectMapper objectMapper = new ObjectMapper();
 
     @Value("${app.security.rate-limit.login-per-minute:20}")
     private int maxRequestsPerMinute;
 
-    private final ObjectMapper objectMapper = new ObjectMapper();
-    private final Map<String, WindowCounter> requestCounts = new ConcurrentHashMap<>();
-
-    private static class WindowCounter {
-        final long windowStartMs;
-        final AtomicInteger count;
-
-        WindowCounter(long windowStartMs) {
-            this.windowStartMs = windowStartMs;
-            this.count = new AtomicInteger(1);
-        }
+    public RateLimiterFilter(SecurityStateStore securityStateStore) {
+        this.securityStateStore = securityStateStore;
     }
 
     @Override
@@ -46,11 +38,14 @@ public class RateLimiterFilter extends OncePerRequestFilter {
                                     FilterChain filterChain) throws ServletException, IOException {
         String path = request.getRequestURI();
 
-        // Apply rate limiting on /api/auth/login and /api/auth/refresh
-        if (path.startsWith("/api/auth/login") || path.startsWith("/api/auth/refresh")) {
+        // Apply rate limiting on /api/auth/login, /api/auth/refresh, and /api/auth/mfa/verify-login
+        if (path.startsWith("/api/auth/login")
+                || path.startsWith("/api/auth/refresh")
+                || path.startsWith("/api/auth/mfa/verify-login")) {
             String clientIp = getClientIp(request);
-            if (isRateLimited(clientIp)) {
-                log.warn("Rate limit exceeded for IP={} path={}", clientIp, path);
+            long currentCount = securityStateStore.incrementRateLimit(clientIp, WINDOW_MS);
+            if (currentCount > maxRequestsPerMinute) {
+                log.warn("Rate limit exceeded for IP={} path={} count={}", clientIp, path, currentCount);
                 response.setStatus(HttpStatus.TOO_MANY_REQUESTS.value());
                 response.setContentType(MediaType.APPLICATION_JSON_VALUE);
                 response.setCharacterEncoding("UTF-8");
@@ -70,25 +65,6 @@ public class RateLimiterFilter extends OncePerRequestFilter {
         filterChain.doFilter(request, response);
     }
 
-    private synchronized boolean isRateLimited(String clientIp) {
-        long now = System.currentTimeMillis();
-        long oneMinuteAgo = now - 60_000L;
-
-        // Cleanup expired entries periodically if map grows
-        if (requestCounts.size() > 1000) {
-            requestCounts.entrySet().removeIf(e -> e.getValue().windowStartMs < oneMinuteAgo);
-        }
-
-        WindowCounter counter = requestCounts.get(clientIp);
-        if (counter == null || counter.windowStartMs < oneMinuteAgo) {
-            requestCounts.put(clientIp, new WindowCounter(now));
-            return false;
-        }
-
-        int currentCount = counter.count.incrementAndGet();
-        return currentCount > maxRequestsPerMinute;
-    }
-
     private String getClientIp(HttpServletRequest request) {
         String xfHeader = request.getHeader("X-Forwarded-For");
         if (xfHeader != null && !xfHeader.isEmpty()) {
@@ -98,6 +74,6 @@ public class RateLimiterFilter extends OncePerRequestFilter {
     }
 
     public void clearCounts() {
-        requestCounts.clear();
+        securityStateStore.clearRateLimits();
     }
 }

@@ -16,6 +16,7 @@ import javax.annotation.PostConstruct;
 import java.nio.charset.StandardCharsets;
 import java.security.Key;
 import java.util.Date;
+import java.util.UUID;
 
 @Component
 public class JwtTokenProvider {
@@ -50,11 +51,25 @@ public class JwtTokenProvider {
         Date expiryDate = new Date(now.getTime() + jwtExpirationInMs);
 
         return Jwts.builder()
+                .setId(UUID.randomUUID().toString())
                 .setSubject(username)
                 .setIssuedAt(now)
                 .setExpiration(expiryDate)
                 .signWith(getSigningKey(), SignatureAlgorithm.HS256)
                 .compact();
+    }
+
+    public String getJtiFromJWT(String token) {
+        Claims claims = Jwts.parserBuilder()
+                .setSigningKey(getSigningKey())
+                .build()
+                .parseClaimsJws(token)
+                .getBody();
+        return claims.getId();
+    }
+
+    public long getJwtExpirationInMs() {
+        return jwtExpirationInMs;
     }
 
     public String getUsernameFromJWT(String token) {
@@ -77,9 +92,45 @@ public class JwtTokenProvider {
         return claims.getExpiration();
     }
 
+    private static final String CLAIM_PURPOSE = "purpose";
+    private static final String PURPOSE_MFA_CHALLENGE = "MFA_CHALLENGE";
+    private static final long MFA_CHALLENGE_EXPIRATION_MS = 300_000L; // 5 minutes
+
+    public String generateMfaChallengeToken(String username) {
+        Date now = new Date();
+        Date expiryDate = new Date(now.getTime() + MFA_CHALLENGE_EXPIRATION_MS);
+        return Jwts.builder()
+                .setId(UUID.randomUUID().toString())
+                .setSubject(username)
+                .claim(CLAIM_PURPOSE, PURPOSE_MFA_CHALLENGE)
+                .setIssuedAt(now)
+                .setExpiration(expiryDate)
+                .signWith(getSigningKey(), SignatureAlgorithm.HS256)
+                .compact();
+    }
+
+    public String validateMfaChallengeAndGetUsername(String challengeToken) {
+        try {
+            Claims claims = Jwts.parserBuilder()
+                    .setSigningKey(getSigningKey())
+                    .build()
+                    .parseClaimsJws(challengeToken)
+                    .getBody();
+            if (!PURPOSE_MFA_CHALLENGE.equals(claims.get(CLAIM_PURPOSE, String.class))) {
+                return null;
+            }
+            return claims.getSubject();
+        } catch (Exception ex) {
+            return null;
+        }
+    }
+
     public boolean validateToken(String authToken) {
         try {
-            Jwts.parserBuilder().setSigningKey(getSigningKey()).build().parseClaimsJws(authToken);
+            Claims claims = Jwts.parserBuilder().setSigningKey(getSigningKey()).build().parseClaimsJws(authToken).getBody();
+            if (PURPOSE_MFA_CHALLENGE.equals(claims.get(CLAIM_PURPOSE, String.class))) {
+                return false;
+            }
             return true;
         } catch (SignatureException | MalformedJwtException | UnsupportedJwtException | IllegalArgumentException ex) {
             // invalid token

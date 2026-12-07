@@ -135,3 +135,22 @@ CREATE TABLE IF NOT EXISTS `exam_releases` (
     INDEX `idx_exam_releases_status` (`status`),
     INDEX `idx_exam_releases_window` (`start_time`, `end_time`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- ========================================================
+-- [v1.5.0] 2026-12-07 - TASK-T16: Device Binding for Exam Attempts
+-- ========================================================
+ALTER TABLE `exam_results`
+    ADD COLUMN `bound_device_id` VARCHAR(128) NULL AFTER `attempt_number`,
+    ADD INDEX `idx_exam_results_bound_device_id` (`bound_device_id`);
+
+-- ========================================================
+-- [v1.6.0] 2026-12-07 - TASK-T14: MFA / TOTP 2FA for ADMIN & APPROVER
+-- ========================================================
+ALTER TABLE `users`
+    ADD COLUMN `mfa_enabled` BOOLEAN NOT NULL DEFAULT FALSE AFTER `locked_until`,
+    ADD COLUMN `mfa_secret` TEXT NULL AFTER `mfa_enabled`;
+-- ========================================================
+-- [v1.7.0] 2026-12-07 - TASK-T17: Audit log description
+-- ========================================================
+ALTER TABLE `audit_logs`
+    ADD COLUMN `description` TEXT NULL AFTER `reason`;

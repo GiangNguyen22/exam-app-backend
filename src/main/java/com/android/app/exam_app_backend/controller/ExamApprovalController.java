@@ -83,11 +83,12 @@ public class ExamApprovalController {
                                                                          @RequestBody(required = false) ExamApprovalRequest request,
                                                                          Authentication authentication) {
         String comment = request != null ? request.resolveComment() : null;
+        String otpCode = request != null ? request.getOtpCode() : null;
         return ResponseEntity.ok(ApiResponse.<ExamApprovalResponse>builder()
                 .success(true)
                 .code(HttpStatus.OK.value())
                 .message("Exam approved")
-                .data(examApprovalService.approveExam(examId, comment, authentication))
+                .data(examApprovalService.approveExam(examId, comment, otpCode, authentication))
                 .build());
     }
 

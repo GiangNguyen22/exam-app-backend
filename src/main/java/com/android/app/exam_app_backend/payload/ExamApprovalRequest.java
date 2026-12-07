@@ -11,6 +11,7 @@ public class ExamApprovalRequest {
 
     private String comment;
     private String comments;
+    private String otpCode;
 
     public String resolveComment() {
         if (comment != null && !comment.trim().isEmpty()) {

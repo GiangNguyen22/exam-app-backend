@@ -43,4 +43,7 @@ public class ExamResult {
     @Column(name = "attempt_number", nullable = false)
     private Integer attemptNumber = 1;
 
+    @Column(name = "bound_device_id", length = 128)
+    private String boundDeviceId;
+
 }

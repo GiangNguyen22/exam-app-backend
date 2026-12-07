@@ -5,6 +5,10 @@ spring:
     show-sql: false
   datasource:
     password: ${SPRING_DATASOURCE_PASSWORD}
+  redis:
+    host: ${SPRING_REDIS_HOST:redis}
+    port: ${SPRING_REDIS_PORT:6379}
+    password: ${REDIS_PASSWORD}
 
 server:
   address: ${SERVER_ADDRESS:0.0.0.0}
@@ -23,3 +27,10 @@ app:
       exam-key: ${EXAM_ENCRYPTION_KEY}
     integrity:
       hmac-key: ${INTEGRITY_SECRET_KEY}
+    redis:
+      enabled: ${APP_REDIS_ENABLED:true}
+    single-session:
+      enabled: ${APP_SINGLE_SESSION_ENABLED:true}
+      roles: ${APP_SINGLE_SESSION_ROLES:STUDENT}
+    device-binding:
+      require-header: ${APP_DEVICE_BINDING_REQUIRE_HEADER:true}

@@ -1,6 +1,7 @@
 package com.android.app.exam_app_backend.service;
 
 import com.android.app.exam_app_backend.common.constants.AppConstants;
+import com.android.app.exam_app_backend.common.constants.AuditMessages;
 import com.android.app.exam_app_backend.entity.Answer;
 import com.android.app.exam_app_backend.entity.Exam;
 import com.android.app.exam_app_backend.entity.ExamQuestion;
@@ -43,6 +44,8 @@ import com.android.app.exam_app_backend.repository.StudentGroupRepository;
 import com.android.app.exam_app_backend.security.PermissionConstants;
 import com.android.app.exam_app_backend.security.annotation.RequireAnyPermission;
 import com.android.app.exam_app_backend.security.annotation.RequirePermission;
+import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpStatus;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.security.core.Authentication;
@@ -86,6 +89,10 @@ public class ExamService {
     private final ExamReleaseRepository examReleaseRepository;
     private final ExamIntegrityService examIntegrityService;
     private final ExamApprovalService examApprovalService;
+    private final ObjectProvider<ProctoringEventService> proctoringEventServiceProvider;
+
+    @Value("${app.security.device-binding.require-header:true}")
+    private boolean requireDeviceIdHeader;
 
     public ExamService(ExamRepository examRepository,
                        ExamQuestionRepository examQuestionRepository,
@@ -102,7 +109,8 @@ public class ExamService {
                        ExamVersionRepository examVersionRepository,
                        ExamReleaseRepository examReleaseRepository,
                        ExamIntegrityService examIntegrityService,
-                       ExamApprovalService examApprovalService) {
+                       ExamApprovalService examApprovalService,
+                       ObjectProvider<ProctoringEventService> proctoringEventServiceProvider) {
         this.examRepository = examRepository;
         this.examQuestionRepository = examQuestionRepository;
         this.examResultRepository = examResultRepository;
@@ -119,6 +127,7 @@ public class ExamService {
         this.examReleaseRepository = examReleaseRepository;
         this.examIntegrityService = examIntegrityService;
         this.examApprovalService = examApprovalService;
+        this.proctoringEventServiceProvider = proctoringEventServiceProvider;
     }
 
     @Transactional(readOnly = true)
@@ -315,7 +324,10 @@ public class ExamService {
                     AppConstants.RESOURCE_EXAM,
                     exam.getId(),
                     AuditResult.deny,
-                    "Student attempted " + action + " on revoked exam " + exam.getId()
+                    "Từ chối: " + AuditMessages.displayName(student.getUsername()) + " thao tác " + action
+                            + " trên đề thi " + AuditMessages.quote(exam.getTitle()) + " đã bị thu hồi",
+                    "Student attempted " + action + " on revoked exam " + exam.getId(),
+                    AuditMessages.meta("examId", exam.getId(), "examTitle", exam.getTitle(), "attemptedAction", action)
             );
             throw new IllegalStateException("Đề thi đã bị thu hồi khẩn cấp, phiên làm bài đã bị hủy và không thể tiếp tục.");
         }
@@ -328,7 +340,11 @@ public class ExamService {
                     AppConstants.RESOURCE_EXAM,
                     exam.getId(),
                     AuditResult.deny,
-                    "Student denied " + action + " for exam " + exam.getId() + ": no active ExamRelease in window"
+                    "Từ chối: " + AuditMessages.displayName(student.getUsername()) + " thao tác " + action
+                            + " trên đề thi " + AuditMessages.quote(exam.getTitle())
+                            + " vì không có đợt phát hành hợp lệ trong khung giờ",
+                    "Student denied " + action + " for exam " + exam.getId() + ": no active ExamRelease in window",
+                    AuditMessages.meta("examId", exam.getId(), "examTitle", exam.getTitle(), "attemptedAction", action)
             );
             throw new AccessDeniedException("Đề thi chưa được phát hành cho lớp của bạn hoặc đã ngoài khung giờ làm bài.");
         }
@@ -445,13 +461,23 @@ public class ExamService {
             result.setScore(BigDecimal.ZERO);
         }
         if (reason != null && !reason.isBlank()) {
-            auditLogService.log(result.getStudent(), PermissionConstants.EXAM_SUBMIT, "exam", result.getExam().getId(), AuditResult.allow, reason);
+            auditLogService.log(result.getStudent(), PermissionConstants.EXAM_SUBMIT, "exam", result.getExam().getId(), AuditResult.allow,
+                    "Hệ thống tự động nộp bài đề thi " + AuditMessages.quote(result.getExam().getTitle())
+                            + " của " + AuditMessages.displayName(result.getStudent() == null ? null : result.getStudent().getUsername())
+                            + " vì đã hết thời gian làm bài",
+                    reason,
+                    AuditMessages.meta("examId", result.getExam().getId(), "examTitle", result.getExam().getTitle(), "auto", true));
         }
         return examResultRepository.save(result);
     }
 
     @Transactional
     public List<ExamQuestionResponse> getExamQuestions(Long examId, Authentication authentication) {
+        return getExamQuestions(examId, authentication, null);
+    }
+
+    @Transactional
+    public List<ExamQuestionResponse> getExamQuestions(Long examId, Authentication authentication, String deviceId) {
         Exam exam = examRepository.findById(examId)
                 .orElseThrow(() -> new ResourceNotFoundException("Exam not found: " + examId));
         User currentUser = authentication == null ? null : userRepository.findByUsername(authentication.getName()).orElse(null);
@@ -476,7 +502,8 @@ public class ExamService {
         }
 
         if (isStudent(authentication)) {
-            resolveOrCreateAttempt(exam, currentUser, now, activeRelease.getEndTime());
+            ExamResult attempt = resolveOrCreateAttempt(exam, currentUser, now, activeRelease.getEndTime());
+            validateAndBindDevice(exam, currentUser, attempt, deviceId, "getExamQuestions");
         }
 
         // Học sinh không được nhận đáp án đúng / giải thích trong lúc làm bài.
@@ -530,7 +557,9 @@ public class ExamService {
         examQuestion.setScore(request.getScore() != null ? request.getScore() : exam.getScorePerQuestion());
         ExamQuestion savedExamQuestion = examQuestionRepository.save(examQuestion);
 
-        auditLogService.log(creator, PermissionConstants.QUESTION_CREATE, "exam_question", savedExamQuestion.getId(), AuditResult.allow, "Question created for exam");
+        auditLogService.log(creator, PermissionConstants.QUESTION_CREATE, "exam_question", savedExamQuestion.getId(), AuditResult.allow,
+                "Thêm câu hỏi vào đề thi " + AuditMessages.quote(exam.getTitle()), null,
+                AuditMessages.meta("examId", exam.getId(), "examTitle", exam.getTitle()));
         return toQuestionResponse(savedExamQuestion);
     }
 
@@ -576,7 +605,9 @@ public class ExamService {
             examQuestion.setScore(request.getScore());
         }
         ExamQuestion savedExamQuestion = examQuestionRepository.save(examQuestion);
-        auditLogService.log(updater, PermissionConstants.QUESTION_UPDATE, "exam_question", savedExamQuestion.getId(), AuditResult.allow, "Question updated for exam");
+        auditLogService.log(updater, PermissionConstants.QUESTION_UPDATE, "exam_question", savedExamQuestion.getId(), AuditResult.allow,
+                "Cập nhật câu hỏi trong đề thi " + AuditMessages.quote(savedExamQuestion.getExam().getTitle()), null,
+                AuditMessages.meta("examId", savedExamQuestion.getExam().getId(), "examTitle", savedExamQuestion.getExam().getTitle()));
         return toQuestionResponse(savedExamQuestion);
     }
 
@@ -613,7 +644,9 @@ public class ExamService {
         initialVersion = examVersionRepository.save(initialVersion);
         saved.setCurrentVersion(initialVersion);
         saved = examRepository.save(saved);
-        auditLogService.log(creator, AuditLogService.ACTION_CREATE_EXAM, "exam", saved.getId(), AuditResult.allow, "Exam created");
+        auditLogService.log(creator, AuditLogService.ACTION_CREATE_EXAM, "exam", saved.getId(), AuditResult.allow,
+                "Tạo đề thi " + AuditMessages.quote(saved.getTitle()), null,
+                AuditMessages.meta("examId", saved.getId(), "examTitle", saved.getTitle(), "examCode", saved.getCode()));
         return toResponse(saved);
     }
 
@@ -643,7 +676,9 @@ public class ExamService {
         }
 
         Exam saved = examRepository.save(exam);
-        auditLogService.log(updater, PermissionConstants.EXAM_CREATE, "exam", saved.getId(), AuditResult.allow, "Exam updated");
+        auditLogService.log(updater, PermissionConstants.EXAM_CREATE, "exam", saved.getId(), AuditResult.allow,
+                "Cập nhật đề thi " + AuditMessages.quote(saved.getTitle()), null,
+                AuditMessages.meta("examId", saved.getId(), "examTitle", saved.getTitle()));
         return toResponse(saved);
     }
 
@@ -658,7 +693,9 @@ public class ExamService {
         checkExamModifiable(exam);
 
         examRepository.delete(exam);
-        auditLogService.log(currentUser, PermissionConstants.EXAM_DELETE, "exam", examId, AuditResult.allow, "Exam deleted");
+        auditLogService.log(currentUser, PermissionConstants.EXAM_DELETE, "exam", examId, AuditResult.allow,
+                "Xóa đề thi " + AuditMessages.quote(exam.getTitle()), null,
+                AuditMessages.meta("examId", examId, "examTitle", exam.getTitle()));
     }
 
     @Transactional
@@ -723,7 +760,10 @@ public class ExamService {
             examQuestion.setScore(savedExam.getScorePerQuestion());
             examQuestionRepository.save(examQuestion);
         }
-        auditLogService.log(creator, PermissionConstants.EXAM_GENERATE, "exam", savedExam.getId(), AuditResult.allow, "Exam generated");
+        auditLogService.log(creator, PermissionConstants.EXAM_GENERATE, "exam", savedExam.getId(), AuditResult.allow,
+                "Tự động sinh đề thi " + AuditMessages.quote(savedExam.getTitle()) + " gồm " + selectedQuestions.size() + " câu hỏi", null,
+                AuditMessages.meta("examId", savedExam.getId(), "examTitle", savedExam.getTitle(),
+                        "questionCount", selectedQuestions.size()));
         return toResponse(savedExam);
     }
 
@@ -750,6 +790,12 @@ public class ExamService {
     @Transactional
     @RequirePermission(PermissionConstants.EXAM_SUBMIT)
     public String submitExam(Long examId, ExamSubmitRequest request, Authentication authentication) {
+        return submitExam(examId, request, authentication, null);
+    }
+
+    @Transactional
+    @RequirePermission(PermissionConstants.EXAM_SUBMIT)
+    public String submitExam(Long examId, ExamSubmitRequest request, Authentication authentication, String deviceId) {
         Exam exam = examRepository.findById(examId)
                 .orElseThrow(() -> new ResourceNotFoundException("Exam not found: " + examId));
         LocalDateTime now = LocalDateTime.now();
@@ -772,13 +818,85 @@ public class ExamService {
             throw new IllegalStateException("Max attempts reached for this exam.");
         }
 
+        if (isStudent(authentication)) {
+            validateAndBindDevice(exam, student, result, deviceId, "submitExam");
+        }
+
         saveStudentResponses(result, request);
         result.setStatus(ExamResultStatus.SUBMITTED);
         result.setSubmittedAt(now);
         result.setScore(calculateScore(examId, request));
         examResultRepository.save(result);
-        auditLogService.log(student, PermissionConstants.EXAM_SUBMIT, "exam", exam.getId(), AuditResult.allow, "Exam submitted");
+        auditLogService.log(student, PermissionConstants.EXAM_SUBMIT, "exam", exam.getId(), AuditResult.allow,
+                AuditMessages.displayName(student.getUsername()) + " nộp bài đề thi " + AuditMessages.quote(exam.getTitle()), null,
+                AuditMessages.meta("examId", exam.getId(), "examTitle", exam.getTitle()));
         return "Exam submitted: " + examId;
+    }
+
+    private void validateAndBindDevice(Exam exam, User student, ExamResult attempt, String rawDeviceId, String action) {
+        String normalizedDeviceId = rawDeviceId == null ? null : rawDeviceId.trim();
+        if (normalizedDeviceId != null && normalizedDeviceId.isEmpty()) {
+            normalizedDeviceId = null;
+        }
+
+        if (normalizedDeviceId != null && normalizedDeviceId.length() < AppConstants.MIN_DEVICE_ID_LENGTH) {
+            auditLogService.logSecurityAlert(
+                    student.getId(),
+                    AuditLogService.ACTION_DEVICE_MISMATCH,
+                    AppConstants.RESOURCE_EXAM,
+                    exam.getId(),
+                    AuditResult.deny,
+                    "Từ chối: " + AuditMessages.displayName(student.getUsername()) + " gửi mã thiết bị (X-Device-Id) quá ngắn khi "
+                            + action + " đề thi " + AuditMessages.quote(exam.getTitle()),
+                    "Invalid short X-Device-Id header on " + action,
+                    AuditMessages.meta("examId", exam.getId(), "examTitle", exam.getTitle(), "attemptedAction", action)
+            );
+            throw new AccessDeniedException(AppConstants.ERR_DEVICE_ID_REQUIRED);
+        }
+
+        if (attempt.getBoundDeviceId() != null && !attempt.getBoundDeviceId().isBlank()) {
+            if (normalizedDeviceId == null || !attempt.getBoundDeviceId().equals(normalizedDeviceId)) {
+                String details = "Device mismatch on " + action + " for exam " + exam.getId();
+                auditLogService.logSecurityAlert(
+                        student.getId(),
+                        AuditLogService.ACTION_DEVICE_MISMATCH,
+                        AppConstants.RESOURCE_EXAM,
+                        exam.getId(),
+                        AuditResult.deny,
+                        "Phát hiện thiết bị khác thiết bị đã gắn với lượt làm bài: " + AuditMessages.displayName(student.getUsername())
+                                + " khi " + action + " đề thi " + AuditMessages.quote(exam.getTitle()),
+                        details,
+                        AuditMessages.meta("examId", exam.getId(), "examTitle", exam.getTitle(), "attemptedAction", action)
+                );
+                ProctoringEventService proctoring = proctoringEventServiceProvider.getIfAvailable();
+                if (proctoring != null) {
+                    proctoring.recordDeviceMismatchAlert(exam.getId(), student.getId(), details);
+                }
+                throw new AccessDeniedException(AppConstants.ERR_DEVICE_MISMATCH);
+            }
+            return;
+        }
+
+        if (normalizedDeviceId == null) {
+            if (requireDeviceIdHeader) {
+                auditLogService.logSecurityAlert(
+                        student.getId(),
+                        AuditLogService.ACTION_DEVICE_MISMATCH,
+                        AppConstants.RESOURCE_EXAM,
+                        exam.getId(),
+                        AuditResult.deny,
+                        "Từ chối: " + AuditMessages.displayName(student.getUsername()) + " thiếu mã thiết bị (X-Device-Id) khi "
+                                + action + " đề thi " + AuditMessages.quote(exam.getTitle()),
+                        "Missing required X-Device-Id header on " + action,
+                        AuditMessages.meta("examId", exam.getId(), "examTitle", exam.getTitle(), "attemptedAction", action)
+                );
+                throw new AccessDeniedException(AppConstants.ERR_DEVICE_ID_REQUIRED);
+            }
+            return;
+        }
+
+        attempt.setBoundDeviceId(normalizedDeviceId);
+        examResultRepository.save(attempt);
     }
 
     private void saveStudentResponses(ExamResult result, ExamSubmitRequest request) {
@@ -997,7 +1115,9 @@ public class ExamService {
                     "exam",
                     exam.getId(),
                     AuditResult.deny,
-                    "Unauthorized " + action + " attempt on exam " + exam.getId()
+                    AuditMessages.examDenied(user.getUsername(), "thực hiện thao tác " + action + " trên", exam.getTitle()),
+                    "Unauthorized " + action + " attempt on exam " + exam.getId(),
+                    AuditMessages.meta("examId", exam.getId(), "examTitle", exam.getTitle(), "attemptedAction", action)
             );
             throw new org.springframework.security.access.AccessDeniedException("Bạn không có quyền thao tác trên đề thi này");
         }
@@ -1043,7 +1163,9 @@ public class ExamService {
         examVersionRepository.save(currentVersion);
 
         auditLogService.log(user, AuditLogService.ACTION_SUBMIT_REVIEW, "exam", exam.getId(), AuditResult.allow,
-                "Submitted exam v" + currentVersion.getVersionNo() + " for review");
+                AuditMessages.examAction("Gửi duyệt", exam.getTitle(), currentVersion.getVersionNo()), null,
+                AuditMessages.meta("examId", exam.getId(), "examTitle", exam.getTitle(),
+                        "versionNo", currentVersion.getVersionNo()));
         return toResponse(exam, authentication);
     }
 

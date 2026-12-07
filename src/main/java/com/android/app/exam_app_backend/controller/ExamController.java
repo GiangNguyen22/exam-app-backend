@@ -90,13 +90,15 @@ public class ExamController {
     }
 
     @GetMapping("/{examId}/questions")
-    public ResponseEntity<ApiResponse<List<ExamQuestionResponse>>> getExamQuestions(@PathVariable Long examId,
-                                                                                   Authentication authentication) {
+    public ResponseEntity<ApiResponse<List<ExamQuestionResponse>>> getExamQuestions(
+            @PathVariable Long examId,
+            @RequestHeader(value = AppConstants.HEADER_DEVICE_ID, required = false) String deviceId,
+            Authentication authentication) {
         return ResponseEntity.ok(ApiResponse.<List<ExamQuestionResponse>>builder()
                 .success(true)
                 .code(HttpStatus.OK.value())
                 .message("Exam questions retrieved")
-                .data(examService.getExamQuestions(examId, authentication))
+                .data(examService.getExamQuestions(examId, authentication, deviceId))
                 .build());
     }
 
@@ -181,14 +183,16 @@ public class ExamController {
     }
 
     @PostMapping("/{examId}/submit")
-    public ResponseEntity<ApiResponse<String>> submitExam(@PathVariable Long examId,
-                                                          @RequestBody ExamSubmitRequest request,
-                                                          Authentication authentication) {
+    public ResponseEntity<ApiResponse<String>> submitExam(
+            @PathVariable Long examId,
+            @RequestBody ExamSubmitRequest request,
+            @RequestHeader(value = AppConstants.HEADER_DEVICE_ID, required = false) String deviceId,
+            Authentication authentication) {
         return ResponseEntity.ok(ApiResponse.<String>builder()
                 .success(true)
                 .code(HttpStatus.OK.value())
                 .message("Exam submitted")
-                .data(examService.submitExam(examId, request, authentication))
+                .data(examService.submitExam(examId, request, authentication, deviceId))
                 .build());
     }
 
@@ -234,11 +238,12 @@ public class ExamController {
                                                                          @RequestBody(required = false) ExamApprovalRequest request,
                                                                          Authentication authentication) {
         String comment = request != null ? request.resolveComment() : null;
+        String otpCode = request != null ? request.getOtpCode() : null;
         return ResponseEntity.ok(ApiResponse.<ExamApprovalResponse>builder()
                 .success(true)
                 .code(HttpStatus.OK.value())
                 .message("Exam approved")
-                .data(examApprovalService.approveExam(examId, comment, authentication))
+                .data(examApprovalService.approveExam(examId, comment, otpCode, authentication))
                 .build());
     }
 

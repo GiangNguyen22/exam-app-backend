@@ -1,6 +1,7 @@
 package com.android.app.exam_app_backend.service;
 
 import com.android.app.exam_app_backend.entity.Answer;
+import com.android.app.exam_app_backend.common.constants.AuditMessages;
 import com.android.app.exam_app_backend.entity.Exam;
 import com.android.app.exam_app_backend.entity.ExamApproval;
 import com.android.app.exam_app_backend.entity.ExamQuestion;
@@ -47,6 +48,7 @@ public class ExamApprovalService {
     private final UserRepository userRepository;
     private final ExamIntegrityService examIntegrityService;
     private final AuditLogService auditLogService;
+    private final TotpService totpService;
 
     public ExamApprovalService(ExamRepository examRepository,
                                ExamVersionRepository examVersionRepository,
@@ -54,7 +56,8 @@ public class ExamApprovalService {
                                ExamQuestionRepository examQuestionRepository,
                                UserRepository userRepository,
                                ExamIntegrityService examIntegrityService,
-                               AuditLogService auditLogService) {
+                               AuditLogService auditLogService,
+                               TotpService totpService) {
         this.examRepository = examRepository;
         this.examVersionRepository = examVersionRepository;
         this.examApprovalRepository = examApprovalRepository;
@@ -62,6 +65,7 @@ public class ExamApprovalService {
         this.userRepository = userRepository;
         this.examIntegrityService = examIntegrityService;
         this.auditLogService = auditLogService;
+        this.totpService = totpService;
     }
 
     @Transactional(readOnly = true)
@@ -89,7 +93,9 @@ public class ExamApprovalService {
                         "exam",
                         examId,
                         AuditResult.deny,
-                        "Reviewer attempted to inspect DRAFT exam " + examId
+                        AuditMessages.examDenied(reviewer.getUsername(), "xem trước bản nháp của", exam.getTitle()),
+                        "Reviewer attempted to inspect DRAFT exam " + examId,
+                        AuditMessages.meta("examId", examId, "examTitle", exam.getTitle())
                 );
                 throw new AccessDeniedException("Đề thi chưa được gửi duyệt, không thể xem trước.");
             }
@@ -144,7 +150,9 @@ public class ExamApprovalService {
                     "exam",
                     examId,
                     AuditResult.deny,
-                    "Unauthorized access to approval history for exam " + examId
+                    AuditMessages.examDenied(user.getUsername(), "xem lịch sử phê duyệt của", exam.getTitle()),
+                    "Unauthorized access to approval history for exam " + examId,
+                    AuditMessages.meta("examId", examId, "examTitle", exam.getTitle())
             );
             throw new AccessDeniedException("Bạn không có quyền xem lịch sử phê duyệt của đề thi này.");
         }
@@ -186,7 +194,10 @@ public class ExamApprovalService {
                 "exam",
                 exam.getId(),
                 AuditResult.allow,
-                "Started review for exam v" + currentVersion.getVersionNo()
+                AuditMessages.examAction("Bắt đầu rà soát", exam.getTitle(), currentVersion.getVersionNo()),
+                null,
+                AuditMessages.meta("examId", exam.getId(), "examTitle", exam.getTitle(),
+                        "versionNo", currentVersion.getVersionNo())
         );
 
         return toApprovalResponse(approval);
@@ -195,9 +206,45 @@ public class ExamApprovalService {
     @Transactional
     @RequirePermission(PermissionConstants.EXAM_APPROVE)
     public ExamApprovalResponse approveExam(Long examId, String comment, Authentication authentication) {
+        return approveExam(examId, comment, null, authentication);
+    }
+
+    @Transactional
+    @RequirePermission(PermissionConstants.EXAM_APPROVE)
+    public ExamApprovalResponse approveExam(Long examId, String comment, String otpCode, Authentication authentication) {
         Exam exam = findExamOrThrow(examId);
         User approver = findUserOrThrow(authentication.getName());
         verifyMakerChecker(exam, approver, AuditLogService.ACTION_APPROVE_EXAM);
+
+        if (Boolean.TRUE.equals(approver.getMfaEnabled())
+                && approver.getMfaSecret() != null
+                && !approver.getMfaSecret().isBlank()) {
+            if (!totpService.verifyCode(approver.getUsername(), approver.getMfaSecret(), otpCode)) {
+                auditLogService.logSecurityAlert(
+                        approver.getId(),
+                        AuditLogService.ACTION_MFA_VERIFY_FAILED,
+                        "exam",
+                        examId,
+                        AuditResult.deny,
+                        "Xác thực TOTP 2FA thất bại khi phê duyệt đề thi " + AuditMessages.quote(exam.getTitle())
+                                + " (mã OTP sai hoặc bị thiếu)",
+                        "Invalid or missing TOTP code when approving exam " + examId,
+                        AuditMessages.meta("examId", examId, "examTitle", exam.getTitle())
+                );
+                throw new org.springframework.security.authentication.BadCredentialsException(
+                        "Tài khoản đã bật 2FA. Vui lòng nhập mã OTP 6 số hợp lệ để ký phê duyệt đề thi.");
+            }
+            auditLogService.log(
+                    approver,
+                    AuditLogService.ACTION_MFA_VERIFY_SUCCESS,
+                    "exam",
+                    examId,
+                    AuditResult.allow,
+                    "Xác thực TOTP 2FA thành công khi phê duyệt đề thi " + AuditMessages.quote(exam.getTitle()),
+                    null,
+                    AuditMessages.meta("examId", examId, "examTitle", exam.getTitle())
+            );
+        }
 
         ExamVersion currentVersion = requireReviewableVersion(exam);
         if (examQuestionRepository.findByExamIdOrderByOrderIndexAsc(examId).isEmpty()) {
@@ -223,7 +270,11 @@ public class ExamApprovalService {
                 "exam",
                 exam.getId(),
                 AuditResult.allow,
-                "Approved exam v" + currentVersion.getVersionNo() + " with HMAC integrity signature"
+                AuditMessages.examAction("Phê duyệt", exam.getTitle(), currentVersion.getVersionNo())
+                        + " và ký chữ ký toàn vẹn HMAC",
+                null,
+                AuditMessages.meta("examId", exam.getId(), "examTitle", exam.getTitle(),
+                        "versionNo", currentVersion.getVersionNo())
         );
 
         return toApprovalResponse(approval);
@@ -257,7 +308,10 @@ public class ExamApprovalService {
                 "exam",
                 exam.getId(),
                 AuditResult.allow,
-                "Rejected exam v" + currentVersion.getVersionNo()
+                AuditMessages.examAction("Từ chối", exam.getTitle(), currentVersion.getVersionNo()),
+                validatedComment,
+                AuditMessages.meta("examId", exam.getId(), "examTitle", exam.getTitle(),
+                        "versionNo", currentVersion.getVersionNo())
         );
 
         return toApprovalResponse(approval);
@@ -327,7 +381,11 @@ public class ExamApprovalService {
                 "exam",
                 exam.getId(),
                 AuditResult.allow,
-                "Requested changes for exam v" + currentVersion.getVersionNo() + ", created v" + nextVersion.getVersionNo()
+                AuditMessages.examAction("Yêu cầu chỉnh sửa", exam.getTitle(), currentVersion.getVersionNo())
+                        + ", tạo phiên bản mới v" + nextVersion.getVersionNo(),
+                validatedComment,
+                AuditMessages.meta("examId", exam.getId(), "examTitle", exam.getTitle(),
+                        "versionNo", currentVersion.getVersionNo(), "newVersionNo", nextVersion.getVersionNo())
         );
 
         return savedExam;
@@ -344,7 +402,11 @@ public class ExamApprovalService {
                     "exam",
                     exam.getId(),
                     AuditResult.deny,
-                    "Maker-Checker violation on " + attemptedAction + ": user " + actor.getUsername() + " attempted to approve/reject own exam " + exam.getId()
+                    "Vi phạm Maker-Checker: " + AuditMessages.displayName(actor.getUsername())
+                            + " cố gắng phê duyệt/từ chối đề thi của chính mình " + AuditMessages.quote(exam.getTitle()),
+                    "Maker-Checker violation on " + attemptedAction + ": user " + actor.getUsername() + " attempted to approve/reject own exam " + exam.getId(),
+                    AuditMessages.meta("examId", exam.getId(), "examTitle", exam.getTitle(),
+                            "attemptedAction", attemptedAction)
             );
             throw new MakerCheckerViolationException("Người tạo đề không được quyền phê duyệt đề thi của chính mình.");
         }

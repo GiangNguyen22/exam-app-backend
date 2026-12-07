@@ -58,6 +58,14 @@ public final class AppConstants {
     public static final String MSG_LOGIN_SUCCESS = "Login successfully";
 
     // ==========================================
+    // Device Binding Constants
+    // ==========================================
+    public static final String HEADER_DEVICE_ID = "X-Device-Id";
+    public static final int MIN_DEVICE_ID_LENGTH = 16;
+    public static final String ERR_DEVICE_ID_REQUIRED = "Thiếu mã định danh thiết bị hợp lệ (X-Device-Id tối thiểu 16 ký tự).";
+    public static final String ERR_DEVICE_MISMATCH = "Phiên làm bài đã được gắn với một thiết bị khác. Không thể truy cập hoặc nộp bài từ thiết bị này.";
+
+    // ==========================================
     // Error & Validation Messages
     // ==========================================
     public static final String ERR_UNAUTHORIZED = "Authentication required";

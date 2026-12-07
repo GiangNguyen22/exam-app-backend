@@ -19,6 +19,8 @@ CREATE TABLE users (
     status ENUM('ACTIVE', 'LOCKED', 'PENDING') DEFAULT 'ACTIVE',
     failed_login_attempts INT DEFAULT 0,
     locked_until TIMESTAMP NULL,
+    mfa_enabled BOOLEAN NOT NULL DEFAULT FALSE,
+    mfa_secret TEXT NULL,
     created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
 ) ENGINE=InnoDB;
 
@@ -66,6 +68,7 @@ CREATE TABLE audit_logs (
     resource_id BIGINT,
     result ENUM('allow', 'deny', 'error') NOT NULL,
     reason TEXT,
+    description TEXT NULL,
     meta JSON, -- Lưu thêm thông tin IP, Browser...
     created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
     FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE SET NULL
@@ -226,6 +229,8 @@ CREATE TABLE exam_results (
     status ENUM('DOING', 'SUBMITTED', 'CANCELLED') DEFAULT 'DOING',
     started_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
     submitted_at TIMESTAMP,
+    attempt_number INT NOT NULL DEFAULT 1,
+    bound_device_id VARCHAR(128) NULL,
     FOREIGN KEY (student_id) REFERENCES users(id),
     FOREIGN KEY (exam_id) REFERENCES exams(id)
 ) ENGINE=InnoDB;

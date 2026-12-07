@@ -6,7 +6,9 @@ public enum SecurityEventType {
     SCREENSHOT_ATTEMPT,
     CONNECTION_LOST,
     CONNECTION_RESTORED,
-    SPLIT_SCREEN_DETECTED;
+    SPLIT_SCREEN_DETECTED,
+    DEVICE_MISMATCH_DETECTED,
+    KIOSK_EXITED;
 
     public static SecurityEventType fromString(String value) {
         if (value == null || value.trim().isEmpty()) {
@@ -30,6 +32,12 @@ public enum SecurityEventType {
             case "SPLIT_SCREEN":
             case "SPLIT_SCREEN_DETECTED":
                 return SPLIT_SCREEN_DETECTED;
+            case "DEVICE_MISMATCH":
+            case "DEVICE_MISMATCH_DETECTED":
+                return DEVICE_MISMATCH_DETECTED;
+            case "KIOSK_EXIT":
+            case "KIOSK_EXITED":
+                return KIOSK_EXITED;
             default:
                 try {
                     return SecurityEventType.valueOf(normalized);

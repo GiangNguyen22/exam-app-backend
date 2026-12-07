@@ -1,11 +1,14 @@
 package com.android.app.exam_app_backend.service;
 
 import com.android.app.exam_app_backend.common.constants.AppConstants;
+import com.android.app.exam_app_backend.common.constants.AuditMessages;
 import com.android.app.exam_app_backend.entity.Exam;
 import com.android.app.exam_app_backend.entity.ExamRelease;
+import com.android.app.exam_app_backend.entity.ExamResult;
 import com.android.app.exam_app_backend.entity.ProctoringEvent;
 import com.android.app.exam_app_backend.entity.User;
 import com.android.app.exam_app_backend.entity.enums.AuditResult;
+import com.android.app.exam_app_backend.entity.enums.ExamResultStatus;
 import com.android.app.exam_app_backend.entity.enums.ReleaseStatus;
 import com.android.app.exam_app_backend.entity.enums.SecurityEventType;
 import com.android.app.exam_app_backend.exception.ResourceNotFoundException;
@@ -15,6 +18,7 @@ import com.android.app.exam_app_backend.payload.ProctoringEventResponse;
 import com.android.app.exam_app_backend.payload.ProctoringSummaryResponse;
 import com.android.app.exam_app_backend.repository.ExamReleaseRepository;
 import com.android.app.exam_app_backend.repository.ExamRepository;
+import com.android.app.exam_app_backend.repository.ExamResultRepository;
 import com.android.app.exam_app_backend.repository.ProctoringEventRepository;
 import com.android.app.exam_app_backend.repository.UserRepository;
 import com.android.app.exam_app_backend.security.PermissionConstants;
@@ -24,6 +28,7 @@ import org.springframework.messaging.simp.SimpMessagingTemplate;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.security.core.Authentication;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.LocalDateTime;
@@ -45,8 +50,10 @@ public class ProctoringEventService {
     public static final String TOPIC_MONITOR_FORMAT = "/topic/exam/%d/monitor";
     public static final String QUEUE_STUDENT_ALERTS_FORMAT = "/queue/student/%d/alerts";
 
+    private static final int RISK_SCORE_DEVICE_MISMATCH = 60;
     private static final int RISK_SCORE_SCREENSHOT = 45;
     private static final int RISK_SCORE_SPLIT_SCREEN = 35;
+    private static final int RISK_SCORE_KIOSK_EXITED = 30;
     private static final int RISK_SCORE_APP_BACKGROUND = 20;
     private static final int RISK_SCORE_CONNECTION_LOST = 10;
     private static final int RISK_SCORE_MAX = 100;
@@ -57,6 +64,7 @@ public class ProctoringEventService {
     private final UserRepository userRepository;
     private final AuditLogService auditLogService;
     private final ExamReleaseRepository examReleaseRepository;
+    private final ExamResultRepository examResultRepository;
     private final ObjectProvider<SimpMessagingTemplate> messagingTemplateProvider;
 
     private final Map<String, Deque<ProctorAlertResponse>> recentAlertsByExamStudent = new ConcurrentHashMap<>();
@@ -68,7 +76,9 @@ public class ProctoringEventService {
             "SCREENSHOT",
             SecurityEventType.SPLIT_SCREEN_DETECTED.name(),
             "SPLIT_SCREEN",
-            SecurityEventType.CONNECTION_LOST.name()
+            SecurityEventType.CONNECTION_LOST.name(),
+            SecurityEventType.DEVICE_MISMATCH_DETECTED.name(),
+            SecurityEventType.KIOSK_EXITED.name()
     );
     private static final long ALERT_WINDOW_SECONDS = 120;
 
@@ -78,17 +88,24 @@ public class ProctoringEventService {
                                   UserRepository userRepository,
                                   AuditLogService auditLogService,
                                   ExamReleaseRepository examReleaseRepository,
+                                  ExamResultRepository examResultRepository,
                                   ObjectProvider<SimpMessagingTemplate> messagingTemplateProvider) {
         this.repository = repository;
         this.examRepository = examRepository;
         this.userRepository = userRepository;
         this.auditLogService = auditLogService;
         this.examReleaseRepository = examReleaseRepository;
+        this.examResultRepository = examResultRepository;
         this.messagingTemplateProvider = messagingTemplateProvider;
     }
 
     @Transactional
     public ProctoringEventResponse create(Long examId, Long studentId, ProctoringEventRequest request) {
+        return create(examId, studentId, request, null);
+    }
+
+    @Transactional
+    public ProctoringEventResponse create(Long examId, Long studentId, ProctoringEventRequest request, String deviceId) {
         if (request == null || request.getEventType() == null || request.getEventType().trim().isEmpty()) {
             throw new IllegalArgumentException("eventType is required");
         }
@@ -102,6 +119,29 @@ public class ProctoringEventService {
                 .orElseThrow(() -> new ResourceNotFoundException("Exam not found: " + examId));
         User student = userRepository.findById(studentId)
                 .orElseThrow(() -> new ResourceNotFoundException("Student not found: " + studentId));
+
+        String normalizedDeviceId = deviceId == null ? null : deviceId.trim();
+        ExamResult activeAttempt = examResultRepository.findByStudentIdAndExamIdOrderByAttemptNumberAsc(studentId, examId)
+                .stream()
+                .filter(r -> r.getStatus() == ExamResultStatus.DOING)
+                .findFirst()
+                .orElse(null);
+        if (activeAttempt != null && activeAttempt.getBoundDeviceId() != null && !activeAttempt.getBoundDeviceId().isBlank()) {
+            if (normalizedDeviceId == null || !activeAttempt.getBoundDeviceId().equals(normalizedDeviceId)) {
+                auditLogService.logSecurityAlert(
+                        studentId,
+                        AuditLogService.ACTION_DEVICE_MISMATCH,
+                        AppConstants.RESOURCE_EXAM,
+                        examId,
+                        AuditResult.deny,
+                        "Từ chối sự kiện giám sát từ thiết bị lạ: " + AuditMessages.displayName(student.getUsername())
+                                + " trong đề thi " + AuditMessages.quote(exam.getTitle()),
+                        "Proctoring event rejected due to device mismatch on exam " + examId,
+                        AuditMessages.meta("examId", examId, "examTitle", exam.getTitle(), "studentId", studentId)
+                );
+                throw new AccessDeniedException(AppConstants.ERR_DEVICE_MISMATCH);
+            }
+        }
 
         ProctoringEvent event = new ProctoringEvent();
         event.setExam(exam);
@@ -221,7 +261,10 @@ public class ProctoringEventService {
                 AppConstants.RESOURCE_EXAM,
                 examId,
                 AuditResult.allow,
-                "Sent proctor alert (" + resolvedSeverity + ") to studentId=" + student.getId()
+                "Gửi cảnh báo giám thị (mức " + resolvedSeverity + ") tới sinh viên "
+                        + AuditMessages.quote(student.getFullName() != null ? student.getFullName() : student.getUsername()),
+                null,
+                AuditMessages.meta("examId", examId, "studentId", student.getId(), "severity", resolvedSeverity)
         );
         return alert;
     }
@@ -269,7 +312,10 @@ public class ProctoringEventService {
                     AppConstants.RESOURCE_USER,
                     targetStudentId,
                     AuditResult.deny,
-                    "Unauthorized WebSocket subscription to student alerts target=" + targetStudentId
+                    "Từ chối: " + AuditMessages.displayName(actor.getUsername())
+                            + " đăng ký kênh cảnh báo của thí sinh khác (ID " + targetStudentId + ")",
+                    "Unauthorized WebSocket subscription to student alerts target=" + targetStudentId,
+                    AuditMessages.meta("targetStudentId", targetStudentId)
             );
             throw new AccessDeniedException("Không được phép đăng ký kênh cảnh báo của thí sinh khác.");
         }
@@ -286,11 +332,17 @@ public class ProctoringEventService {
                 continue;
             }
             switch (type) {
+                case DEVICE_MISMATCH_DETECTED:
+                    totalScore += RISK_SCORE_DEVICE_MISMATCH;
+                    break;
                 case SCREENSHOT_ATTEMPT:
                     totalScore += RISK_SCORE_SCREENSHOT;
                     break;
                 case SPLIT_SCREEN_DETECTED:
                     totalScore += RISK_SCORE_SPLIT_SCREEN;
+                    break;
+                case KIOSK_EXITED:
+                    totalScore += RISK_SCORE_KIOSK_EXITED;
                     break;
                 case APP_BACKGROUND:
                     totalScore += RISK_SCORE_APP_BACKGROUND;
@@ -391,7 +443,9 @@ public class ProctoringEventService {
                     "exam",
                     examId,
                     AuditResult.deny,
-                    "Unauthorized access to proctoring events for exam " + examId
+                    AuditMessages.examDenied(actor.getUsername(), "xem dữ liệu giám sát của", exam.getTitle()),
+                    "Unauthorized access to proctoring events for exam " + examId,
+                    AuditMessages.meta("examId", examId, "examTitle", exam.getTitle())
             );
             throw new AccessDeniedException("Bạn không có quyền xem dữ liệu giám sát của đề thi này.");
         }
@@ -407,9 +461,31 @@ public class ProctoringEventService {
                 case SPLIT_SCREEN_DETECTED: return "Chia đôi màn hình";
                 case CONNECTION_LOST: return "Mất kết nối";
                 case CONNECTION_RESTORED: return "Khôi phục kết nối";
+                case DEVICE_MISMATCH_DETECTED: return "Truy cập từ thiết bị khác";
+                case KIOSK_EXITED: return "Thoát chế độ khóa màn hình thi";
             }
         }
         return eventType;
+    }
+
+    @Transactional(propagation = Propagation.REQUIRES_NEW)
+    public void recordDeviceMismatchAlert(Long examId, Long studentId, String details) {
+        Exam exam = examRepository.findById(examId).orElse(null);
+        User student = userRepository.findById(studentId).orElse(null);
+        if (exam == null || student == null) {
+            return;
+        }
+        ProctoringEvent event = new ProctoringEvent();
+        event.setExam(exam);
+        event.setStudent(student);
+        event.setEventType(SecurityEventType.DEVICE_MISMATCH_DETECTED.name());
+        event.setDetails(details);
+        event = repository.saveAndFlush(event);
+
+        List<ProctoringEvent> studentEvents = repository.findByExamIdAndStudentIdOrderByCreatedAtDesc(examId, studentId);
+        int riskScore = calculateCheatRiskScore(studentEvents);
+        String riskLevel = resolveRiskLevel(riskScore);
+        broadcastMonitorEvent(exam, toResponse(event, riskScore, riskLevel));
     }
 
     private ProctoringEventResponse toResponse(ProctoringEvent event, Integer cheatRiskScore, String riskLevel) {

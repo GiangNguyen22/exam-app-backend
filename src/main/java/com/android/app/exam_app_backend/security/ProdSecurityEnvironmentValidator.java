@@ -22,6 +22,8 @@ public class ProdSecurityEnvironmentValidator {
     private final String examEncryptionKey;
     private final String integrityHmacKey;
     private final boolean seedTestUsers;
+    private final boolean redisEnabled;
+    private final String redisPassword;
 
     public ProdSecurityEnvironmentValidator(
             Environment environment,
@@ -29,13 +31,17 @@ public class ProdSecurityEnvironmentValidator {
             @Value("${jwt.secret:}") String jwtSecret,
             @Value("${app.security.encryption.exam-key:}") String examEncryptionKey,
             @Value("${app.security.integrity.hmac-key:}") String integrityHmacKey,
-            @Value("${app.security.seed-test-users:false}") boolean seedTestUsers) {
+            @Value("${app.security.seed-test-users:false}") boolean seedTestUsers,
+            @Value("${app.security.redis.enabled:false}") boolean redisEnabled,
+            @Value("${spring.redis.password:}") String redisPassword) {
         this.environment = environment;
         this.datasourcePassword = datasourcePassword;
         this.jwtSecret = jwtSecret;
         this.examEncryptionKey = examEncryptionKey;
         this.integrityHmacKey = integrityHmacKey;
         this.seedTestUsers = seedTestUsers;
+        this.redisEnabled = redisEnabled;
+        this.redisPassword = redisPassword;
     }
 
     @PostConstruct
@@ -51,6 +57,10 @@ public class ProdSecurityEnvironmentValidator {
         requireStrongSecret(jwtSecret, "JWT_SECRET");
         requireStrongSecret(examEncryptionKey, "EXAM_ENCRYPTION_KEY");
         requireStrongSecret(integrityHmacKey, "INTEGRITY_SECRET_KEY");
+
+        if (redisEnabled) {
+            requireStrongSecret(redisPassword, "REDIS_PASSWORD");
+        }
 
         if (seedTestUsers) {
             throw new IllegalStateException("FATAL: SEED_TEST_USERS must be false in production profile.");

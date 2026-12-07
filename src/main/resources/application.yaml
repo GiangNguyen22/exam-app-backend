@@ -8,6 +8,12 @@ spring:
     username: ${SPRING_DATASOURCE_USERNAME:root}
     password: ${SPRING_DATASOURCE_PASSWORD:}
 
+  redis:
+    host: ${SPRING_REDIS_HOST:localhost}
+    port: ${SPRING_REDIS_PORT:6379}
+    password: ${REDIS_PASSWORD:}
+    timeout: 2000ms
+
   jackson:
     time-zone: Asia/Ho_Chi_Minh
 
@@ -53,3 +59,10 @@ app:
       hmac-key: ${INTEGRITY_SECRET_KEY:}
     rate-limit:
       login-per-minute: ${APP_RATE_LIMIT_LOGIN:20}
+    redis:
+      enabled: ${APP_REDIS_ENABLED:false}
+    single-session:
+      enabled: ${APP_SINGLE_SESSION_ENABLED:true}
+      roles: ${APP_SINGLE_SESSION_ROLES:STUDENT}
+    device-binding:
+      require-header: ${APP_DEVICE_BINDING_REQUIRE_HEADER:true}

@@ -10,6 +10,10 @@ spring:
     show-sql: true
   flyway:
     enabled: false
+  autoconfigure:
+    exclude:
+      - org.springframework.boot.autoconfigure.data.redis.RedisAutoConfiguration
+      - org.springframework.boot.autoconfigure.data.redis.RedisRepositoriesAutoConfiguration
 
 jwt:
   secret: "test-secret-key-change-me-and-make-it-long-enough-for-hs256-signing"
@@ -28,3 +32,10 @@ app:
       hmac-key: "fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210"
     rate-limit:
       login-per-minute: 5000
+    redis:
+      enabled: false
+    single-session:
+      enabled: true
+      roles: STUDENT
+    device-binding:
+      require-header: false

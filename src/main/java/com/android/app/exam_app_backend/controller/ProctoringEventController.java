@@ -37,6 +37,7 @@ public class ProctoringEventController {
     public ResponseEntity<ApiResponse<ProctoringEventResponse>> createEvent(
             @PathVariable Long examId,
             @RequestBody ProctoringEventRequest request,
+            @RequestHeader(value = AppConstants.HEADER_DEVICE_ID, required = false) String deviceId,
             Authentication authentication) {
         User user = userRepository.findByUsername(authentication.getName())
                 .orElseThrow(() -> new ResourceNotFoundException("User not found: " + authentication.getName()));
@@ -44,7 +45,7 @@ public class ProctoringEventController {
                 .success(true)
                 .code(HttpStatus.OK.value())
                 .message("Event created")
-                .data(service.create(examId, user.getId(), request))
+                .data(service.create(examId, user.getId(), request, deviceId))
                 .build());
     }
 

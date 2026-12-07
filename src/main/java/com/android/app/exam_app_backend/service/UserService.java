@@ -11,6 +11,7 @@ import com.android.app.exam_app_backend.payload.UserUpdateRequest;
 import com.android.app.exam_app_backend.repository.RoleRepository;
 import com.android.app.exam_app_backend.repository.UserRepository;
 import com.android.app.exam_app_backend.repository.UserRoleRepository;
+import com.android.app.exam_app_backend.security.TokenRevocationService;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -28,15 +29,21 @@ public class UserService {
     private final RoleRepository roleRepository;
     private final UserRoleRepository userRoleRepository;
     private final PasswordEncoder passwordEncoder;
+    private final RefreshTokenService refreshTokenService;
+    private final TokenRevocationService tokenRevocationService;
 
     public UserService(UserRepository userRepository,
                        RoleRepository roleRepository,
                        UserRoleRepository userRoleRepository,
-                       PasswordEncoder passwordEncoder) {
+                       PasswordEncoder passwordEncoder,
+                       RefreshTokenService refreshTokenService,
+                       TokenRevocationService tokenRevocationService) {
         this.userRepository = userRepository;
         this.roleRepository = roleRepository;
         this.userRoleRepository = userRoleRepository;
         this.passwordEncoder = passwordEncoder;
+        this.refreshTokenService = refreshTokenService;
+        this.tokenRevocationService = tokenRevocationService;
     }
 
     @Transactional(readOnly = true)
@@ -104,7 +111,12 @@ public class UserService {
         User user = userRepository.findByIdWithRoles(userId)
                 .orElseThrow(() -> new ResourceNotFoundException("User not found: " + userId));
         user.setStatus(status);
-        return toProfileResponse(userRepository.save(user));
+        User saved = userRepository.save(user);
+        if (status == UserStatus.LOCKED) {
+            refreshTokenService.revokeAllUserTokens(saved.getId());
+            tokenRevocationService.revokeActiveSession(saved.getUsername());
+        }
+        return toProfileResponse(saved);
     }
 
     @Transactional
@@ -131,6 +143,7 @@ public class UserService {
                 .studentId(user.getStudentId())
                 .employeeCode(user.getEmployeeCode())
                 .status(user.getStatus() == null ? null : user.getStatus().name())
+                .mfaEnabled(Boolean.TRUE.equals(user.getMfaEnabled()))
                 .roles(roles)
                 .build();
     }

@@ -1,6 +1,7 @@
 package com.android.app.exam_app_backend.entity;
 
 import com.android.app.exam_app_backend.entity.enums.UserStatus;
+import com.android.app.exam_app_backend.security.crypto.AesGcmAttributeConverter;
 import lombok.Getter;
 import lombok.NoArgsConstructor;
 import lombok.Setter;
@@ -50,6 +51,13 @@ public class User extends BaseEntity {
 
     @Column(name = "locked_until")
     private java.time.LocalDateTime lockedUntil;
+
+    @Column(name = "mfa_enabled", nullable = false)
+    private Boolean mfaEnabled = false;
+
+    @Convert(converter = AesGcmAttributeConverter.class)
+    @Column(name = "mfa_secret", columnDefinition = "TEXT")
+    private String mfaSecret;
 
     // One user can have many user_role assignments
     @OneToMany(mappedBy = "user", cascade = CascadeType.ALL, orphanRemoval = true)

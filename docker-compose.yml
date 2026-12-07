@@ -20,6 +20,21 @@ services:
       timeout: 10s
       retries: 5
 
+  redis:
+    image: redis:7-alpine
+    container_name: exam-redis
+    restart: unless-stopped
+    command: ["redis-server", "--appendonly", "yes", "--requirepass", "${REDIS_PASSWORD:?Error: REDIS_PASSWORD must be configured in .env}"]
+    ports:
+      - "6379:6379"
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test: ["CMD-SHELL", "redis-cli -a $${REDIS_PASSWORD} ping | grep -q PONG"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
   backend:
     build:
       context: .
@@ -43,9 +58,18 @@ services:
       GEMINI_API_KEY: ${GEMINI_API_KEY:-}
       GEMINI_MODEL: ${GEMINI_MODEL:-gemini-3.5-flash-lite}
       EXAM_AUTO_SUBMIT_DELAY_MS: ${EXAM_AUTO_SUBMIT_DELAY_MS:-30000}
+      APP_REDIS_ENABLED: ${APP_REDIS_ENABLED:-true}
+      SPRING_REDIS_HOST: ${SPRING_REDIS_HOST:-redis}
+      SPRING_REDIS_PORT: ${SPRING_REDIS_PORT:-6379}
+      REDIS_PASSWORD: "${REDIS_PASSWORD:?Error: REDIS_PASSWORD must be configured in .env}"
+      APP_SINGLE_SESSION_ENABLED: ${APP_SINGLE_SESSION_ENABLED:-true}
+      APP_SINGLE_SESSION_ROLES: ${APP_SINGLE_SESSION_ROLES:-STUDENT}
     depends_on:
       mysql:
+        condition: service_healthy
+      redis:
         condition: service_healthy
 
 volumes:
   mysql_data:
+  redis_data:

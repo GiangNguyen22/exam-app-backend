@@ -19,11 +19,15 @@ public class LoginResponse {
     @Builder.Default
     private String tokenType = "Bearer";
     private List<String> roles;
+    @Builder.Default
+    private Boolean mfaRequired = false;
+    private String mfaChallengeToken;
 
     public LoginResponse(String accessToken, List<String> roles) {
         this.accessToken = accessToken;
         this.roles = roles;
         this.tokenType = "Bearer";
+        this.mfaRequired = false;
     }
 
     public LoginResponse(String accessToken, String refreshToken, List<String> roles) {
@@ -31,5 +35,17 @@ public class LoginResponse {
         this.refreshToken = refreshToken;
         this.roles = roles;
         this.tokenType = "Bearer";
+        this.mfaRequired = false;
+    }
+
+    public static LoginResponse mfaChallenge(String mfaChallengeToken, List<String> roles) {
+        return LoginResponse.builder()
+                .accessToken(null)
+                .refreshToken(null)
+                .tokenType("Bearer")
+                .roles(roles)
+                .mfaRequired(true)
+                .mfaChallengeToken(mfaChallengeToken)
+                .build();
     }
 }

@@ -5,6 +5,7 @@ import com.android.app.exam_app_backend.entity.User;
 import com.android.app.exam_app_backend.payload.TokenRefreshResponse;
 import com.android.app.exam_app_backend.repository.RefreshTokenRepository;
 import com.android.app.exam_app_backend.security.JwtTokenProvider;
+import com.android.app.exam_app_backend.security.TokenRevocationService;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
@@ -25,13 +26,17 @@ public class RefreshTokenService {
 
     private final RefreshTokenRepository refreshTokenRepository;
     private final JwtTokenProvider tokenProvider;
+    private final TokenRevocationService tokenRevocationService;
 
     @Value("${jwt.refresh-expiration-ms:604800000}")
     private long refreshExpirationMs;
 
-    public RefreshTokenService(RefreshTokenRepository refreshTokenRepository, JwtTokenProvider tokenProvider) {
+    public RefreshTokenService(RefreshTokenRepository refreshTokenRepository,
+                               JwtTokenProvider tokenProvider,
+                               TokenRevocationService tokenRevocationService) {
         this.refreshTokenRepository = refreshTokenRepository;
         this.tokenProvider = tokenProvider;
+        this.tokenRevocationService = tokenRevocationService;
     }
 
     public String hashToken(String rawToken) {
@@ -89,6 +94,7 @@ public class RefreshTokenService {
             log.error("REFRESH_TOKEN_REUSE_DETECTED: Stolen refresh token attempted for userId={}, username={}",
                     token.getUser().getId(), token.getUser().getUsername());
             refreshTokenRepository.revokeAllUserTokens(token.getUser().getId(), LocalDateTime.now());
+            tokenRevocationService.revokeActiveSession(token.getUser().getUsername());
             throw new BadCredentialsException("Phát hiện Refresh token đã bị sử dụng lại. Toàn bộ phiên đăng nhập đã bị thu hồi vì lý do an toàn.");
         }
 
@@ -112,6 +118,8 @@ public class RefreshTokenService {
         refreshTokenRepository.save(newEntity);
 
         String newAccessToken = tokenProvider.generateTokenFromUsername(token.getUser().getUsername());
+        tokenRevocationService.registerActiveSession(
+                token.getUser().getUsername(), newAccessToken, tokenProvider.getJwtExpirationInMs(), false);
         return new TokenRefreshResponse(newAccessToken, newRawToken);
     }
 

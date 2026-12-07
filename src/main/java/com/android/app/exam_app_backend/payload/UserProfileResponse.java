@@ -16,5 +16,6 @@ public class UserProfileResponse {
     private String studentId;
     private String employeeCode;
     private String status;
+    private Boolean mfaEnabled;
     private List<String> roles;
 }
