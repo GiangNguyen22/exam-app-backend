@@ -1,5 +1,6 @@
 package com.android.app.exam_app_backend.security;
 
+import com.android.app.exam_app_backend.common.constants.AuditMessages;
 import com.android.app.exam_app_backend.entity.AuditLog;
 import com.android.app.exam_app_backend.entity.User;
 import com.android.app.exam_app_backend.entity.enums.AuditResult;
@@ -59,6 +60,7 @@ public class PermissionEvaluatorService {
         auditLog.setResourceType("permission");
         auditLog.setResult(AuditResult.deny);
         auditLog.setReason(reason);
+        auditLog.setDescription("Từ chối: " + AuditMessages.displayName(username) + " không có quyền " + permission);
         auditLogRepository.save(auditLog);
     }
 }

@@ -1,5 +1,6 @@
 package com.android.app.exam_app_backend.payload;
 
+import com.fasterxml.jackson.databind.JsonNode;
 import lombok.Builder;
 import lombok.Getter;
 
@@ -16,5 +17,7 @@ public class AuditLogResponse {
     private Long resourceId;
     private String result;
     private String reason;
+    private String description;
+    private JsonNode meta;
     private LocalDateTime createdAt;
 }

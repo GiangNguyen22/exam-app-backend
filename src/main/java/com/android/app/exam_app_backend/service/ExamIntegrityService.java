@@ -13,6 +13,7 @@ import com.android.app.exam_app_backend.payload.ExamIntegrityVerifyResponse;
 import com.android.app.exam_app_backend.repository.ExamQuestionRepository;
 import com.android.app.exam_app_backend.repository.ExamRepository;
 import com.android.app.exam_app_backend.repository.UserRepository;
+import com.android.app.exam_app_backend.common.constants.AuditMessages;
 import com.android.app.exam_app_backend.security.PermissionConstants;
 import com.android.app.exam_app_backend.security.crypto.CryptoKeyProvider;
 import com.fasterxml.jackson.core.JsonProcessingException;
@@ -126,7 +127,11 @@ public class ExamIntegrityService {
                 "exam_version",
                 currentVersion.getId(),
                 AuditResult.allow,
-                "Verified HMAC-SHA256 integrity for exam " + exam.getId() + " v" + currentVersion.getVersionNo()
+                AuditMessages.examAction("Xác minh toàn vẹn", exam.getTitle(), currentVersion.getVersionNo())
+                        + ": hợp lệ (HMAC-SHA256)",
+                null,
+                AuditMessages.meta("examId", exam.getId(), "examTitle", exam.getTitle(),
+                        "versionNo", currentVersion.getVersionNo())
         );
 
         return ExamIntegrityVerifyResponse.builder()
@@ -230,7 +235,9 @@ public class ExamIntegrityService {
                     "exam",
                     exam.getId(),
                     AuditResult.deny,
-                    "Unauthorized integrity verification attempt on exam " + exam.getId()
+                    AuditMessages.examDenied(actor.getUsername(), "kiểm tra toàn vẹn của", exam.getTitle()),
+                    "Unauthorized integrity verification attempt on exam " + exam.getId(),
+                    AuditMessages.meta("examId", exam.getId(), "examTitle", exam.getTitle())
             );
             throw new AccessDeniedException("Bạn không có quyền kiểm tra toàn vẹn đề thi này");
         }
@@ -243,8 +250,18 @@ public class ExamIntegrityService {
                 "exam_version",
                 version != null ? version.getId() : null,
                 AuditResult.deny,
-                reason
+                integrityMismatchDescription(version),
+                reason,
+                version == null || version.getExam() == null ? null
+                        : AuditMessages.meta("examId", version.getExam().getId(),
+                                "examTitle", version.getExam().getTitle(), "versionNo", version.getVersionNo())
         );
+    }
+
+    private String integrityMismatchDescription(ExamVersion version) {
+        String title = version == null || version.getExam() == null ? null : version.getExam().getTitle();
+        Integer versionNo = version == null ? null : version.getVersionNo();
+        return AuditMessages.examAction("Phát hiện sai lệch toàn vẹn của", title, versionNo);
     }
 
     private boolean isDecryptionTamperFailure(Throwable throwable) {

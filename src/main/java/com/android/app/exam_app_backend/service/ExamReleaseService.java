@@ -1,6 +1,7 @@
 package com.android.app.exam_app_backend.service;
 
 import com.android.app.exam_app_backend.common.constants.AppConstants;
+import com.android.app.exam_app_backend.common.constants.AuditMessages;
 import com.android.app.exam_app_backend.entity.Exam;
 import com.android.app.exam_app_backend.entity.ExamRelease;
 import com.android.app.exam_app_backend.entity.ExamResult;
@@ -165,9 +166,15 @@ public class ExamReleaseService {
                     AppConstants.RESOURCE_EXAM_RELEASE,
                     release.getId(),
                     AuditResult.allow,
-                    "Released exam " + exam.getId() + " v" + currentVersion.getVersionNo()
-                            + " to group " + release.getStudentGroup().getId()
-                            + " [" + startTime + " -> " + endTime + "]"
+                    AuditMessages.examAction("Phát hành", exam.getTitle(), currentVersion.getVersionNo())
+                            + " cho nhóm " + AuditMessages.quote(release.getStudentGroup().getName())
+                            + " (" + AuditMessages.timeWindow(startTime, endTime) + ")",
+                    null,
+                    AuditMessages.meta("examId", exam.getId(), "examTitle", exam.getTitle(),
+                            "versionNo", currentVersion.getVersionNo(),
+                            "groupId", release.getStudentGroup().getId(),
+                            "groupName", release.getStudentGroup().getName(),
+                            "startTime", String.valueOf(startTime), "endTime", String.valueOf(endTime))
             );
         }
 
@@ -216,8 +223,13 @@ public class ExamReleaseService {
                 AppConstants.RESOURCE_EXAM_RELEASE,
                 release.getId(),
                 AuditResult.allow,
-                "Revoked release " + release.getId() + " (exam " + exam.getId()
-                        + ", cancelledAttempts=" + cancelledCount + "): " + validatedReason
+                "Thu hồi đợt phát hành đề thi " + AuditMessages.quote(exam.getTitle())
+                        + " của nhóm " + AuditMessages.quote(release.getStudentGroup().getName())
+                        + ", hủy " + cancelledCount + " lượt làm bài đang diễn ra",
+                validatedReason,
+                AuditMessages.meta("releaseId", release.getId(), "examId", exam.getId(),
+                        "examTitle", exam.getTitle(), "groupId", release.getStudentGroup().getId(),
+                        "groupName", release.getStudentGroup().getName(), "cancelledAttempts", cancelledCount)
         );
 
         return toResponse(release, cancelledCount);
@@ -276,8 +288,12 @@ public class ExamReleaseService {
                 AppConstants.RESOURCE_EXAM,
                 exam.getId(),
                 AuditResult.allow,
-                "Emergency revoked exam " + exam.getId() + " (" + activeReleases.size()
-                        + " releases revoked, cancelledAttempts=" + doingAttempts.size() + "): " + validatedReason
+                "Thu hồi khẩn cấp đề thi " + AuditMessages.quote(exam.getTitle()) + ": "
+                        + activeReleases.size() + " đợt phát hành bị thu hồi, hủy "
+                        + doingAttempts.size() + " lượt làm bài đang diễn ra",
+                validatedReason,
+                AuditMessages.meta("examId", exam.getId(), "examTitle", exam.getTitle(),
+                        "revokedReleases", activeReleases.size(), "cancelledAttempts", doingAttempts.size())
         );
 
         int cancelledCount = doingAttempts.size();
@@ -441,7 +457,9 @@ public class ExamReleaseService {
                     AppConstants.RESOURCE_EXAM,
                     exam.getId(),
                     AuditResult.deny,
-                    "Unauthorized " + action + " attempt on exam " + exam.getId()
+                    AuditMessages.examDenied(user.getUsername(), "thực hiện thao tác " + action + " trên", exam.getTitle()),
+                    "Unauthorized " + action + " attempt on exam " + exam.getId(),
+                    AuditMessages.meta("examId", exam.getId(), "examTitle", exam.getTitle(), "attemptedAction", action)
             );
             throw new AccessDeniedException(AppConstants.ERR_FORBIDDEN_OWNERSHIP);
         }

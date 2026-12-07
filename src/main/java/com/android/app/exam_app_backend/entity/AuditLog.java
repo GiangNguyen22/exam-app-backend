@@ -40,6 +40,9 @@ public class AuditLog extends BaseEntity {
     @Column(columnDefinition = "TEXT", updatable = false)
     private String reason;
 
+    @Column(columnDefinition = "TEXT", updatable = false)
+    private String description;
+
     @Column(columnDefinition = "JSON", updatable = false)
     private String meta;
 

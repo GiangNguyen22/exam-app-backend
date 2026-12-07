@@ -6,16 +6,25 @@ import com.android.app.exam_app_backend.entity.enums.AuditResult;
 import com.android.app.exam_app_backend.payload.AuditLogResponse;
 import com.android.app.exam_app_backend.repository.AuditLogRepository;
 import com.android.app.exam_app_backend.repository.UserRepository;
+import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 
 @Service
 public class AuditLogService {
+
+    private static final Logger LOGGER = LoggerFactory.getLogger(AuditLogService.class);
 
     public static final String ACTION_CREATE_EXAM = "CREATE_EXAM";
     public static final String ACTION_SUBMIT_REVIEW = "SUBMIT_REVIEW";
@@ -29,6 +38,13 @@ public class AuditLogService {
     public static final String ACTION_INTEGRITY_VERIFIED = "INTEGRITY_VERIFIED";
     public static final String ACTION_UNAUTHORIZED_ACCESS = "UNAUTHORIZED_ACCESS";
     public static final String ACTION_MAKER_CHECKER_VIOLATION = "MAKER_CHECKER_VIOLATION";
+    public static final String ACTION_SESSION_DISPLACED = "SESSION_DISPLACED";
+    public static final String ACTION_DEVICE_MISMATCH = "DEVICE_MISMATCH_DETECTED";
+    public static final String ACTION_MFA_SETUP = "MFA_SETUP";
+    public static final String ACTION_MFA_ENABLED = "MFA_ENABLED";
+    public static final String ACTION_MFA_DISABLED = "MFA_DISABLED";
+    public static final String ACTION_MFA_VERIFY_SUCCESS = "MFA_VERIFY_SUCCESS";
+    public static final String ACTION_MFA_VERIFY_FAILED = "MFA_VERIFY_FAILED";
     public static final String ACTION_PROCTOR_ALERT_SENT = "PROCTOR_ALERT_SENT";
 
     private static final int MAX_REASON_LENGTH = 1000;
@@ -38,14 +54,25 @@ public class AuditLogService {
 
     private final AuditLogRepository auditLogRepository;
     private final UserRepository userRepository;
+    private final ObjectMapper objectMapper;
 
-    public AuditLogService(AuditLogRepository auditLogRepository, UserRepository userRepository) {
+    public AuditLogService(AuditLogRepository auditLogRepository, UserRepository userRepository, ObjectMapper objectMapper) {
         this.auditLogRepository = auditLogRepository;
         this.userRepository = userRepository;
+        this.objectMapper = objectMapper;
     }
 
     public void log(User user, String action, String resourceType, Long resourceId, AuditResult result, String reason) {
         saveLog(user, action, resourceType, resourceId, result, reason, null);
+    }
+
+    /**
+     * Ghi audit kèm mô tả tiếng Việt do server sinh và dữ liệu có cấu trúc (meta JSON).
+     * Chạy cùng transaction với thao tác nghiệp vụ gọi nó.
+     */
+    public void log(User user, String action, String resourceType, Long resourceId, AuditResult result,
+                    String description, String reason, Map<String, Object> meta) {
+        saveLog(user, action, resourceType, resourceId, result, description, reason, toMetaJson(meta));
     }
 
     public void log(User user, String action, String resourceType, Long resourceId, AuditResult result, String reason, String meta) {
@@ -58,7 +85,20 @@ public class AuditLogService {
         saveLog(actor, action, resourceType, resourceId, result, reason, null);
     }
 
+    /** Biến thể có description/meta; vẫn dùng REQUIRES_NEW để log deny được lưu kể cả khi caller ném exception. */
+    @Transactional(propagation = Propagation.REQUIRES_NEW)
+    public void logSecurityAlert(Long userId, String action, String resourceType, Long resourceId, AuditResult result,
+                                 String description, String reason, Map<String, Object> meta) {
+        User actor = userId == null ? null : userRepository.findById(userId).orElse(null);
+        saveLog(actor, action, resourceType, resourceId, result, description, reason, toMetaJson(meta));
+    }
+
     private void saveLog(User user, String action, String resourceType, Long resourceId, AuditResult result, String reason, String meta) {
+        saveLog(user, action, resourceType, resourceId, result, null, reason, meta);
+    }
+
+    private void saveLog(User user, String action, String resourceType, Long resourceId, AuditResult result,
+                         String description, String reason, String meta) {
         AuditLog auditLog = new AuditLog();
         auditLog.setUser(user);
         auditLog.setAction(action);
@@ -66,6 +106,7 @@ public class AuditLogService {
         auditLog.setResourceId(resourceId);
         auditLog.setResult(result);
         auditLog.setReason(sanitizeReason(reason));
+        auditLog.setDescription(sanitizeReason(description));
         auditLog.setMeta(meta);
         auditLogRepository.save(auditLog);
     }
@@ -102,6 +143,36 @@ public class AuditLogService {
         return sanitized;
     }
 
+    private String toMetaJson(Map<String, Object> meta) {
+        if (meta == null || meta.isEmpty()) {
+            return null;
+        }
+        Map<String, Object> sanitized = new LinkedHashMap<>();
+        meta.forEach((key, value) -> sanitized.put(key, value instanceof String ? sanitizeReason((String) value) : value));
+        try {
+            return objectMapper.writeValueAsString(sanitized);
+        } catch (JsonProcessingException e) {
+            // Audit không được làm hỏng nghiệp vụ: bỏ meta nếu không serialize được.
+            LOGGER.warn("Cannot serialize audit meta, storing without meta: {}", e.getMessage());
+            return null;
+        }
+    }
+
+    private JsonNode parseMeta(String meta) {
+        if (meta == null || meta.isBlank()) {
+            return null;
+        }
+        try {
+            JsonNode node = objectMapper.readTree(meta);
+            // Một số DB (vd. H2) có thể lưu JSON dưới dạng chuỗi JSON bị bọc thêm một lớp.
+            if (node != null && node.isTextual()) {
+                node = objectMapper.readTree(node.asText());
+            }
+            return node;
+        } catch (JsonProcessingException e) {
+            return null;
+        }
+    }
     private AuditLogResponse toResponse(AuditLog auditLog) {
         User user = auditLog.getUser();
         return AuditLogResponse.builder()
@@ -113,6 +184,8 @@ public class AuditLogService {
                 .resourceId(auditLog.getResourceId())
                 .result(auditLog.getResult() == null ? null : auditLog.getResult().name())
                 .reason(auditLog.getReason())
+                .description(auditLog.getDescription())
+                .meta(parseMeta(auditLog.getMeta()))
                 .createdAt(auditLog.getCreatedAt())
                 .build();
     }

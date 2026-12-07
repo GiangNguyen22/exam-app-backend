@@ -14,6 +14,7 @@ import com.android.app.exam_app_backend.repository.QuestionRepository;
 import com.android.app.exam_app_backend.repository.SubjectRepository;
 import com.android.app.exam_app_backend.repository.TopicRepository;
 import com.android.app.exam_app_backend.repository.UserRepository;
+import com.android.app.exam_app_backend.common.constants.AuditMessages;
 import com.android.app.exam_app_backend.security.PermissionConstants;
 import com.android.app.exam_app_backend.security.annotation.RequirePermission;
 import org.springframework.security.core.Authentication;
@@ -79,7 +80,9 @@ public class QuestionService {
         applyAnswers(question, request);
 
         Question saved = questionRepository.save(question);
-        auditLogService.log(currentUser, PermissionConstants.QUESTION_CREATE, "question", saved.getId(), AuditResult.allow, "Question created");
+        auditLogService.log(currentUser, PermissionConstants.QUESTION_CREATE, "question", saved.getId(), AuditResult.allow,
+                "Tạo câu hỏi #" + saved.getId() + " (môn " + AuditMessages.quote(subject.getName()) + ")", null,
+                AuditMessages.meta("questionId", saved.getId(), "subjectId", subject.getId(), "subjectName", subject.getName()));
         return toResponse(saved);
     }
 
@@ -109,7 +112,9 @@ public class QuestionService {
         applyAnswers(question, request);
 
         Question saved = questionRepository.save(question);
-        auditLogService.log(currentUser, PermissionConstants.QUESTION_UPDATE, "question", saved.getId(), AuditResult.allow, "Question updated");
+        auditLogService.log(currentUser, PermissionConstants.QUESTION_UPDATE, "question", saved.getId(), AuditResult.allow,
+                "Cập nhật câu hỏi #" + saved.getId() + " (môn " + AuditMessages.quote(subject.getName()) + ")", null,
+                AuditMessages.meta("questionId", saved.getId(), "subjectId", subject.getId(), "subjectName", subject.getName()));
         return toResponse(saved);
     }
 
@@ -122,7 +127,8 @@ public class QuestionService {
                 .orElseThrow(() -> new ResourceNotFoundException("User not found: " + authentication.getName()));
 
         questionRepository.delete(question);
-        auditLogService.log(currentUser, PermissionConstants.QUESTION_DELETE, "question", questionId, AuditResult.allow, "Question deleted");
+        auditLogService.log(currentUser, PermissionConstants.QUESTION_DELETE, "question", questionId, AuditResult.allow,
+                "Xóa câu hỏi #" + questionId, null, AuditMessages.meta("questionId", questionId));
     }
 
     private void applyAnswers(Question question, QuestionCreateRequest request) {

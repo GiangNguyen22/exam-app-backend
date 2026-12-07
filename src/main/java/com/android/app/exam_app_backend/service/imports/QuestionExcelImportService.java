@@ -15,6 +15,7 @@ import com.android.app.exam_app_backend.repository.QuestionRepository;
 import com.android.app.exam_app_backend.repository.SubjectRepository;
 import com.android.app.exam_app_backend.repository.TopicRepository;
 import com.android.app.exam_app_backend.repository.UserRepository;
+import com.android.app.exam_app_backend.common.constants.AuditMessages;
 import com.android.app.exam_app_backend.security.PermissionConstants;
 import com.android.app.exam_app_backend.security.annotation.RequirePermission;
 import com.android.app.exam_app_backend.service.AuditLogService;
@@ -165,7 +166,10 @@ public class QuestionExcelImportService {
         if (!questions.isEmpty()) {
             questionRepository.saveAll(questions);
             auditLogService.log(currentUser, PermissionConstants.QUESTION_IMPORT, "question", null, AuditResult.allow,
-                    "Imported " + questions.size() + " questions from Excel");
+                    "Nhập " + questions.size() + " câu hỏi từ file Excel"
+                            + (errors.isEmpty() ? "" : " (" + errors.size() + " dòng lỗi bị bỏ qua)"), null,
+                    AuditMessages.meta("importedQuestions", questions.size(), "importedAnswers", importedAnswers,
+                            "errorCount", errors.size()));
         }
 
         boolean success = !questions.isEmpty() || errors.isEmpty();
