@@ -85,23 +85,25 @@ public class UserController {
 
     @RequirePermission(PermissionConstants.USER_LOCK)
     @PutMapping("/{userId}/lock")
-    public ResponseEntity<ApiResponse<UserProfileResponse>> lockUser(@PathVariable Long userId) {
+    public ResponseEntity<ApiResponse<UserProfileResponse>> lockUser(@PathVariable Long userId, Authentication authentication) {
+        String actor = authentication != null ? authentication.getName() : null;
         return ResponseEntity.ok(ApiResponse.<UserProfileResponse>builder()
                 .success(true)
                 .code(HttpStatus.OK.value())
                 .message("User locked")
-                .data(userService.updateUserStatus(userId, UserStatus.LOCKED))
+                .data(userService.updateUserStatus(userId, UserStatus.LOCKED, actor))
                 .build());
     }
 
     @RequirePermission(PermissionConstants.USER_LOCK)
     @PutMapping("/{userId}/unlock")
-    public ResponseEntity<ApiResponse<UserProfileResponse>> unlockUser(@PathVariable Long userId) {
+    public ResponseEntity<ApiResponse<UserProfileResponse>> unlockUser(@PathVariable Long userId, Authentication authentication) {
+        String actor = authentication != null ? authentication.getName() : null;
         return ResponseEntity.ok(ApiResponse.<UserProfileResponse>builder()
                 .success(true)
                 .code(HttpStatus.OK.value())
                 .message("User unlocked")
-                .data(userService.updateUserStatus(userId, UserStatus.ACTIVE))
+                .data(userService.updateUserStatus(userId, UserStatus.ACTIVE, actor))
                 .build());
     }
 

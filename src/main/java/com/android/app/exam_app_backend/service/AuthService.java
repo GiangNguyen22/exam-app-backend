@@ -81,6 +81,10 @@ public class AuthService {
 
         if (userOpt.isPresent()) {
             User user = userOpt.get();
+            if (user.getStatus() == com.android.app.exam_app_backend.entity.enums.UserStatus.LOCKED) {
+                log.warn("Login attempt on admin-locked account username={}", username);
+                throw new LockedException("Tài khoản của bạn đã bị quản trị viên khóa.");
+            }
             if (user.getLockedUntil() != null) {
                 if (user.getLockedUntil().isAfter(LocalDateTime.now())) {
                     long minutesLeft = Math.max(1, Duration.between(LocalDateTime.now(), user.getLockedUntil()).toMinutes() + 1);
@@ -101,6 +105,9 @@ public class AuthService {
                     new UsernamePasswordAuthenticationToken(username, loginRequest.getPassword())
             );
         } catch (AuthenticationException ex) {
+            if (ex instanceof LockedException) {
+                throw ex;
+            }
             if (userOpt.isPresent()) {
                 User user = userOpt.get();
                 int currentAttempts = (user.getFailedLoginAttempts() != null ? user.getFailedLoginAttempts() : 0) + 1;

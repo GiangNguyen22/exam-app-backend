@@ -24,6 +24,8 @@ services:
     image: redis:7-alpine
     container_name: exam-redis
     restart: unless-stopped
+    environment:
+      REDIS_PASSWORD: "${REDIS_PASSWORD:?Error: REDIS_PASSWORD must be configured in .env}"
     command: ["redis-server", "--appendonly", "yes", "--requirepass", "${REDIS_PASSWORD:?Error: REDIS_PASSWORD must be configured in .env}"]
     ports:
       - "6379:6379"
@@ -54,16 +56,24 @@ services:
       EXAM_ENCRYPTION_KEY: "${EXAM_ENCRYPTION_KEY:?Error: EXAM_ENCRYPTION_KEY must be configured in .env}"
       INTEGRITY_SECRET_KEY: "${INTEGRITY_SECRET_KEY:?Error: INTEGRITY_SECRET_KEY must be configured in .env}"
       SEED_TEST_USERS: ${SEED_TEST_USERS:-false}
+      DEFAULT_ADMIN_PASSWORD: ${DEFAULT_ADMIN_PASSWORD:-}
+      DEFAULT_TEACHER_PASSWORD: ${DEFAULT_TEACHER_PASSWORD:-}
+      DEFAULT_STUDENT_PASSWORD: ${DEFAULT_STUDENT_PASSWORD:-}
+      DEFAULT_APPROVER_PASSWORD: ${DEFAULT_APPROVER_PASSWORD:-}
       SERVER_ADDRESS: 0.0.0.0
       GEMINI_API_KEY: ${GEMINI_API_KEY:-}
       GEMINI_MODEL: ${GEMINI_MODEL:-gemini-3.5-flash-lite}
       EXAM_AUTO_SUBMIT_DELAY_MS: ${EXAM_AUTO_SUBMIT_DELAY_MS:-30000}
+      EXAM_RELEASE_SYNC_DELAY_MS: ${EXAM_RELEASE_SYNC_DELAY_MS:-30000}
+      APP_UPLOAD_DIR: ${APP_UPLOAD_DIR:-uploads}
+      APP_RATE_LIMIT_LOGIN: ${APP_RATE_LIMIT_LOGIN:-20}
       APP_REDIS_ENABLED: ${APP_REDIS_ENABLED:-true}
       SPRING_REDIS_HOST: ${SPRING_REDIS_HOST:-redis}
       SPRING_REDIS_PORT: ${SPRING_REDIS_PORT:-6379}
       REDIS_PASSWORD: "${REDIS_PASSWORD:?Error: REDIS_PASSWORD must be configured in .env}"
       APP_SINGLE_SESSION_ENABLED: ${APP_SINGLE_SESSION_ENABLED:-true}
       APP_SINGLE_SESSION_ROLES: ${APP_SINGLE_SESSION_ROLES:-STUDENT}
+      APP_DEVICE_BINDING_REQUIRE_HEADER: ${APP_DEVICE_BINDING_REQUIRE_HEADER:-true}
     depends_on:
       mysql:
         condition: service_healthy

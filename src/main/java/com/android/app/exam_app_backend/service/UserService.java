@@ -107,11 +107,14 @@ public class UserService {
     }
 
     @Transactional
-    public UserProfileResponse updateUserStatus(Long userId, UserStatus status) {
+    public UserProfileResponse updateUserStatus(Long userId, UserStatus status, String actorUsername) {
         User user = userRepository.findByIdWithRoles(userId)
                 .orElseThrow(() -> new ResourceNotFoundException("User not found: " + userId));
+        if (status == UserStatus.LOCKED && actorUsername != null && actorUsername.equalsIgnoreCase(user.getUsername())) {
+            throw new IllegalArgumentException("Không thể tự khóa tài khoản đang đăng nhập.");
+        }
         user.setStatus(status);
-        User saved = userRepository.save(user);
+        User saved = userRepository.saveAndFlush(user);
         if (status == UserStatus.LOCKED) {
             refreshTokenService.revokeAllUserTokens(saved.getId());
             tokenRevocationService.revokeActiveSession(saved.getUsername());
